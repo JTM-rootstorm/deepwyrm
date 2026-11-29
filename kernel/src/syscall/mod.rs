@@ -64,8 +64,15 @@ pub(crate) use region_steps::{MapStep, RegionSteps};
     allow(dead_code, reason = "only the live facade parks calls between steps")
 )]
 mod parked_calls;
+#[cfg_attr(
+    not(all(deepwyrm_integrated, target_os = "none", target_arch = "x86_64")),
+    allow(dead_code, reason = "only the live fault gate classifies a refusal")
+)]
+mod pool_refusal;
 #[cfg(all(deepwyrm_integrated, target_os = "none", target_arch = "x86_64"))]
 pub(crate) use parked_calls::{PARKED_CALL_THREADS, ParkedCalls};
+#[cfg(all(deepwyrm_integrated, target_os = "none", target_arch = "x86_64"))]
+pub(crate) use pool_refusal::{PoolRefusal, classify_memory_refusal, classify_quota_refusal};
 
 #[allow(
     unused_imports,

@@ -6,14 +6,14 @@
 use deepwyrm_abi::{
     DW_MEMORY_OBJECT_INFO_V1_SIZE, DW_OBJECT_INFO_BASIC_V1, DW_OBJECT_INFO_DEVICE_RESOURCE_V1,
     DW_OBJECT_INFO_INTERRUPT_V1, DW_OBJECT_INFO_MEMORY_OBJECT_V1,
-    DW_OBJECT_INFO_TASK_GROUP_MEMORY_V1, DW_OBJECT_INFO_TASK_STATE_V1, DW_OBJECT_INFO_V1_SIZE,
-    DW_OBJECT_TYPE_DEVICE_RESOURCE, DW_OBJECT_TYPE_INTERRUPT, DW_OBJECT_TYPE_MEMORY_OBJECT,
-    DW_OBJECT_TYPE_PROCESS, DW_OBJECT_TYPE_TASK_GROUP, DW_OBJECT_TYPE_THREAD, DW_RIGHT_INSPECT,
-    DW_STATUS_ACCESS_DENIED, DW_STATUS_BAD_HANDLE, DW_STATUS_INVALID_ARGUMENT,
-    DW_STATUS_NO_RESOURCES, DW_STATUS_NOT_SUPPORTED, DW_STATUS_WRONG_OBJECT_TYPE,
-    DW_TASK_GROUP_MEMORY_INFO_V1_SIZE, DwDeviceResourceInfoV1, DwHandle, DwInterruptInfoV1,
-    DwMemoryObjectInfoV1, DwObjectInfoV1, DwRights, DwStatus, DwTaskGroupMemoryInfoV1,
-    DwTaskTerminationInfoV1,
+    DW_OBJECT_INFO_TASK_GROUP_MEMORY_V1, DW_OBJECT_INFO_TASK_GROUP_PRESSURE_V1,
+    DW_OBJECT_INFO_TASK_STATE_V1, DW_OBJECT_INFO_V1_SIZE, DW_OBJECT_TYPE_DEVICE_RESOURCE,
+    DW_OBJECT_TYPE_INTERRUPT, DW_OBJECT_TYPE_MEMORY_OBJECT, DW_OBJECT_TYPE_PROCESS,
+    DW_OBJECT_TYPE_TASK_GROUP, DW_OBJECT_TYPE_THREAD, DW_RIGHT_INSPECT, DW_STATUS_ACCESS_DENIED,
+    DW_STATUS_BAD_HANDLE, DW_STATUS_INVALID_ARGUMENT, DW_STATUS_NO_RESOURCES,
+    DW_STATUS_NOT_SUPPORTED, DW_STATUS_WRONG_OBJECT_TYPE, DW_TASK_GROUP_MEMORY_INFO_V1_SIZE,
+    DwDeviceResourceInfoV1, DwHandle, DwInterruptInfoV1, DwMemoryObjectInfoV1, DwObjectInfoV1,
+    DwRights, DwStatus, DwTaskGroupMemoryInfoV1, DwTaskTerminationInfoV1,
 };
 
 use crate::device::{DeviceResourceInfoProvider, InterruptInfoProvider};
@@ -35,6 +35,10 @@ pub(crate) enum ObjectInfoResult {
         info: DwTaskGroupMemoryInfoV1,
         root: bool,
     },
+    /// DW2 M9: the group's pressure record, copied under T. The caller
+    /// fills the episode's age from the monotonic clock, which this service
+    /// does not read.
+    TaskGroupPressure(crate::task::pressure::Pressure),
 }
 
 pub(crate) fn handle_close<const HANDLES: usize, const OBJECTS: usize>(
@@ -211,9 +215,9 @@ where
         DW_OBJECT_INFO_MEMORY_OBJECT_V1 => memory_info(memory, &resolved),
         DW_OBJECT_INFO_DEVICE_RESOURCE_V1 => device_resource_info(devices, &resolved),
         DW_OBJECT_INFO_INTERRUPT_V1 => interrupt_info(interrupts, &resolved),
-        DW_OBJECT_INFO_TASK_STATE_V1 | DW_OBJECT_INFO_TASK_GROUP_MEMORY_V1 => {
-            task_state(topic, &resolved, registry)
-        }
+        DW_OBJECT_INFO_TASK_STATE_V1
+        | DW_OBJECT_INFO_TASK_GROUP_MEMORY_V1
+        | DW_OBJECT_INFO_TASK_GROUP_PRESSURE_V1 => task_state(topic, &resolved, registry),
         _ => Err(DW_STATUS_NOT_SUPPORTED),
     };
 
@@ -328,11 +332,32 @@ fn task_info<
     registry: &ObjectRegistry<OBJECTS>,
     credit: &dyn Fn(ObjectId) -> u64,
 ) -> Result<ObjectInfoResult, DwStatus> {
-    if topic == DW_OBJECT_INFO_TASK_GROUP_MEMORY_V1 {
-        task_group_memory_info(tasks, resolved, registry, credit)
-    } else {
-        task_state_info(tasks, resolved)
+    match topic {
+        DW_OBJECT_INFO_TASK_GROUP_MEMORY_V1 => {
+            task_group_memory_info(tasks, resolved, registry, credit)
+        }
+        DW_OBJECT_INFO_TASK_GROUP_PRESSURE_V1 => task_group_pressure_info(tasks, resolved),
+        _ => task_state_info(tasks, resolved),
     }
+}
+
+/// DW2 M9's pressure record (§16.6): the group's pool refusals.
+fn task_group_pressure_info<
+    const GROUPS: usize,
+    const PROCESSES: usize,
+    const THREADS: usize,
+    const HANDLES: usize,
+>(
+    tasks: &crate::task::TaskAuthority<GROUPS, PROCESSES, THREADS, HANDLES>,
+    resolved: &ResolvedHandle,
+) -> Result<ObjectInfoResult, DwStatus> {
+    if resolved.object_type() != DW_OBJECT_TYPE_TASK_GROUP {
+        return Err(DW_STATUS_WRONG_OBJECT_TYPE);
+    }
+    let pressure = tasks
+        .group_pressure(resolved.object_id())
+        .unwrap_or_else(|error| panic!("live TaskGroup handle lost its task payload: {error:?}"));
+    Ok(ObjectInfoResult::TaskGroupPressure(pressure))
 }
 
 /// DW2 M5's budget record: the group's MEMORY_PAGES limit and usage as
@@ -384,7 +409,9 @@ fn task_info_reserved<const OBJECTS: usize>(
     resolved: &ResolvedHandle,
     _registry: &ObjectRegistry<OBJECTS>,
 ) -> Result<ObjectInfoResult, DwStatus> {
-    let accepted = if topic == DW_OBJECT_INFO_TASK_GROUP_MEMORY_V1 {
+    let accepted = if topic == DW_OBJECT_INFO_TASK_GROUP_MEMORY_V1
+        || topic == DW_OBJECT_INFO_TASK_GROUP_PRESSURE_V1
+    {
         resolved.object_type() == DW_OBJECT_TYPE_TASK_GROUP
     } else {
         matches!(

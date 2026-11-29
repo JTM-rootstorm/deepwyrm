@@ -1860,7 +1860,7 @@ unsafe fn native_runtime_user_page_fault<
     // One pass is one hold of T (DW2 §13.13 parts b and c): the serve and,
     // for an outcome that returns, the frame's authorisation and the
     // reschedule read.
-    let (action, served, fast) = loop {
+    let (action, served, fast, waiting) = loop {
         poll_timer_return_stop(context);
         // SAFETY: [CARRIER] scoped reborrow of this CPU's carrier; the fault gate has no other
         // Rust frame on this CPU that holds one.
@@ -1881,6 +1881,7 @@ unsafe fn native_runtime_user_page_fault<
             UserPageFaultOutcome::Retry => step_report::FaultPass::Retry,
             UserPageFaultOutcome::Unserved => step_report::FaultPass::Unserved,
             UserPageFaultOutcome::Exhausted(_) => step_report::FaultPass::Exhausted,
+            UserPageFaultOutcome::Waiting => step_report::FaultPass::Waiting,
         });
         match fault_gate_action(&pass) {
             FaultGateAction::Retry => continue,
@@ -1889,6 +1890,7 @@ unsafe fn native_runtime_user_page_fault<
                     action,
                     matches!(pass.outcome(), UserPageFaultOutcome::Served),
                     fast,
+                    matches!(pass.outcome(), UserPageFaultOutcome::Waiting),
                 );
             }
         }
@@ -1918,6 +1920,14 @@ unsafe fn native_runtime_user_page_fault<
     if let Some(cpu) = cpu {
         step_report::fault_returned(cpu, served, fast);
     }
+    // A touch a pool refused waits by faulting again (DW2 §16.5): it pauses
+    // with no lock held, then gives the CPU away only as a parked call
+    // does, when its quantum is spent or a wake asks for it.
+    let has_request = if waiting && has_request {
+        wait_before_touching_again::<R>(context)
+    } else {
+        has_request
+    };
     // Return as the timer gate does, but without a fresh quantum: a thread
     // that faults often must still expire. Only a switch arms one, for the
     // Thread that resumes.
@@ -1955,8 +1965,51 @@ unsafe fn native_runtime_user_page_fault<
             }
         }
     }
+    if waiting {
+        // As after a parked call's yield: a quantum the preemption above
+        // consumed without a switch is armed again, so a Thread that keeps
+        // waiting still expires and yields. One still armed is kept.
+        poll_timer_return_stop(context);
+        let _expired_during_arm = arm_current_normal_quantum();
+        // The pause and the reads above took holds after the serve's: the
+        // frame is authorised again, as the timer gate does after its own.
+        // SAFETY: [CARRIER] scoped reborrow; the previous one has ended.
+        let runtime = unsafe { &mut *context.cast::<R>() };
+        if let Err(error) = runtime.authorize_timer_return(frame) {
+            invalid_bound_return::<R>(context, error);
+        }
+    }
     poll_timer_return_stop(context);
     drain_source_here(crate::arch::x86_64::step_report::DrainSource::Other);
+}
+
+/// A waiting touch's pause and its reschedule read (DW2 §16.5). It holds
+/// no lock while it pauses: T, P and S are all released when the serve's
+/// hold ends, so a Stop reaches this Thread at the poll here, or at the
+/// gate's final one, as it reaches any faulting Thread. The quantum
+/// deadline is serviced first because IF is clear in the gate, so a
+/// quantum that ended while this Thread kept faulting is published here and
+/// the request read after it sees it, as `yield_parked_call` does.
+#[allow(
+    unsafe_code,
+    reason = "the fault gate briefly reborrows this CPU's unique carrier; no other reborrow is live"
+)]
+fn wait_before_touching_again<
+    R: crate::syscall::native::NativeSyscallFrameRuntime
+        + crate::syscall::native::NativeRendezvousRuntime,
+>(
+    context: *mut (),
+) -> bool {
+    {
+        // SAFETY: [CARRIER] scoped reborrow; the serve loop's has ended.
+        let runtime = unsafe { &mut *context.cast::<R>() };
+        runtime.pause_before_touching_again();
+    }
+    poll_timer_return_stop(context);
+    crate::time::service_current_scheduler_quantum_deadline().unwrap_or_else(|_| halt_forever());
+    // SAFETY: [CARRIER] scoped reborrow; the previous one has ended.
+    let runtime = unsafe { &mut *context.cast::<R>() };
+    runtime.has_reschedule_request()
 }
 
 /// Fixed assembly seam for a CPL3 page fault (DW2 M6 §8.5). `frame` is the
@@ -2200,7 +2253,7 @@ unsafe fn native_runtime_trampoline<
         halt_forever();
     }
     end_teardown_allowance_here();
-    drain_source_here(crate::arch::x86_64::step_report::DrainSource::Syscall);
+    syscall_source_here(frame);
     // The syscall gate entered with IF clear. A remote Stop may therefore be
     // published in the stationary mailbox while its e1 delivery is still
     // pending in the local APIC. Poll the authoritative mailbox before any
@@ -2432,7 +2485,7 @@ unsafe fn native_runtime_trampoline<
             // outgoing stack frame still contains its source facade pointer;
             // reacquire the destination's one-shot published carrier before
             // any scheduler, terminal, mapping, or user-return operation.
-            drain_source_here(crate::arch::x86_64::step_report::DrainSource::Syscall);
+            syscall_source_here(frame);
             context = current_runtime_context::<R>().unwrap_or_else(|| halt_forever());
             let result = {
                 // SAFETY: [CARRIER] `context` was just re-read from the destination CPU's binding
@@ -2569,7 +2622,7 @@ fn yield_parked_call<
         };
         if let crate::syscall::native::NativePreemptionPlan::Switch(plan) = plan {
             switch_kernel_context(plan);
-            drain_source_here(crate::arch::x86_64::step_report::DrainSource::Syscall);
+            syscall_source_here(frame);
             *context = current_runtime_context::<R>().unwrap_or_else(|| halt_forever());
             // SAFETY: [CARRIER] `*context` was just re-read from the destination CPU's binding
             // after the switch.
@@ -2617,7 +2670,7 @@ fn service_syscall_return_preemption<
             if let crate::syscall::native::NativePreemptionPlan::Switch(plan) = plan {
                 frame.revoke_authorized_return();
                 switch_kernel_context(plan);
-                drain_source_here(crate::arch::x86_64::step_report::DrainSource::Syscall);
+                syscall_source_here(frame);
                 *context = current_runtime_context::<R>().unwrap_or_else(|| halt_forever());
                 // SAFETY: [CARRIER] `*context` was just re-read from the destination CPU's binding
                 // after the switch.
@@ -2695,6 +2748,16 @@ fn end_teardown_allowance_here() {
 fn drain_source_here(source: crate::arch::x86_64::step_report::DrainSource) {
     if let Some(cpu) = current_cpu_index() {
         crate::arch::x86_64::step_report::set_drain_source(cpu, source);
+    }
+}
+
+/// This CPU drains as a syscall, in `frame`'s syscall: the step report's
+/// `t-longest` line names it (DW2 §16.6). A number that is no `u32` is
+/// named 0, as outside a syscall.
+fn syscall_source_here(frame: &RawSyscallFrame) {
+    if let Some(cpu) = current_cpu_index() {
+        let number = frame.request().map_or(0, |(id, _)| id.0);
+        crate::arch::x86_64::step_report::set_syscall_source(cpu, number);
     }
 }
 

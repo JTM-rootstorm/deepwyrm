@@ -54,6 +54,7 @@ impl Fixture {
             crate::memory::usercopy::DeferredUserOutput::new(Some(range)),
             pages,
             Some(early.map_err(|_| deepwyrm_abi::DW_STATUS_NO_MEMORY)),
+            u64::MAX,
         );
         let status = memory_object_create_owned(
             &mut access,

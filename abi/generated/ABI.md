@@ -248,6 +248,7 @@ Every requested_rights value is nonzero, known, and compatible with the target o
 | `DW_OBJECT_INFO_BASIC_V1` | `u32` | `1` | Typed object_get_info topic for basic type and rights metadata. |
 | `DW_OBJECT_INFO_TASK_STATE_V1` | `u32` | `65537` | Typed object_get_info topic for process or thread termination state. |
 | `DW_OBJECT_INFO_TASK_GROUP_MEMORY_V1` | `u32` | `65538` | Typed object_get_info topic for a TaskGroup's MEMORY_PAGES limit, usage and headroom; free frames only on the root TaskGroup. |
+| `DW_OBJECT_INFO_TASK_GROUP_PRESSURE_V1` | `u32` | `65539` | Typed object_get_info topic for a TaskGroup's pool refusals: first touches refused by this group as a pool, not as the toucher's own limit, or, on the root TaskGroup, for want of a free frame. |
 | `DW_OBJECT_INFO_MEMORY_OBJECT_V1` | `u32` | `131073` | Typed object_get_info topic for exact logical MemoryObject byte size. |
 | `DW_OBJECT_INFO_DEVICE_RESOURCE_V1` | `u32` | `196609` | Typed object_get_info topic for immutable DeviceResource identity and range metadata. |
 | `DW_OBJECT_INFO_INTERRUPT_V1` | `u32` | `196610` | Typed object_get_info topic for bounded Interrupt state and generation metadata. |
@@ -555,6 +556,19 @@ A TaskGroup's MEMORY_PAGES limit, its usage, the headroom left at and above it, 
 | 32 | `free_pages` | `u64` | Free physical frames, on the root TaskGroup only; zero on every other group. |
 | 40 | `reserved` | `u64` | Reserved; must be zero. |
 
+### `DwTaskGroupPressureInfoV1`
+
+A TaskGroup's pool refusals (DW2 M9): first touches it refused as a pool, which wait by faulting again for at most a grace from the start of their episode, and on the root TaskGroup touches that found no free frame. An episode opens at a refusal when none is open and ends when refusals stop for longer than a quiet gap. A snapshot. Size 40, alignment 8.
+
+| Offset | Field | Type | Meaning |
+|---:|---|---|---|
+| 0 | `size` | `u32` | Byte size of this structure. |
+| 4 | `version` | `u32` | Structure version; set to one. |
+| 8 | `refusals` | `u64` | Pool refusals at this group since it was created. |
+| 16 | `waiting_ns` | `u64` | Age of the open episode in nanoseconds, at least one while one is open; zero when none is open. |
+| 24 | `expired` | `u64` | Pool refusals past the grace, which ended the touching Process. |
+| 32 | `reserved` | `u64` | Reserved; must be zero. |
+
 ### `DwInterruptInfoV1`
 
 Read-only Interrupt source, lifecycle, parent-resource, and bounded pending-state information. Size 64, alignment 8.
@@ -704,6 +718,7 @@ Unknown topics return `DW_STATUS_NOT_SUPPORTED`.
 | `DW_OBJECT_INFO_BASIC_V1` | `ANY` | `DwObjectInfoV1` | `DW_STATUS_WRONG_OBJECT_TYPE` | Available for every live handle carrying INSPECT. |
 | `DW_OBJECT_INFO_TASK_STATE_V1` | `PROCESS,THREAD` | `DwTaskTerminationInfoV1` | `DW_STATUS_WRONG_OBJECT_TYPE` | Reports structured process or thread lifecycle and termination state. |
 | `DW_OBJECT_INFO_TASK_GROUP_MEMORY_V1` | `TASK_GROUP` | `DwTaskGroupMemoryInfoV1` | `DW_STATUS_WRONG_OBJECT_TYPE` | Reports a TaskGroup's memory budget (DW2 M5). System-wide free frames are reported only through the root TaskGroup. |
+| `DW_OBJECT_INFO_TASK_GROUP_PRESSURE_V1` | `TASK_GROUP` | `DwTaskGroupPressureInfoV1` | `DW_STATUS_WRONG_OBJECT_TYPE` | Reports a TaskGroup's pool refusals (DW2 M9), which a policy service reads to pick a job to end. |
 | `DW_OBJECT_INFO_MEMORY_OBJECT_V1` | `MEMORY_OBJECT` | `DwMemoryObjectInfoV1` | `DW_STATUS_WRONG_OBJECT_TYPE` | Reports exact logical byte_size; mappable capacity is checked align_up(byte_size, DW_BASE_PAGE_SIZE). |
 | `DW_OBJECT_INFO_DEVICE_RESOURCE_V1` | `DEVICE_RESOURCE` | `DwDeviceResourceInfoV1` | `DW_STATUS_WRONG_OBJECT_TYPE` | Reports immutable resource identity, lease generation, range, and source metadata. |
 | `DW_OBJECT_INFO_INTERRUPT_V1` | `INTERRUPT` | `DwInterruptInfoV1` | `DW_STATUS_WRONG_OBJECT_TYPE` | Reports bounded Interrupt state and exact generation correlations. |
@@ -867,7 +882,7 @@ Set the calling thread's FS base, its user thread pointer. fs_base must be a low
 
 ### `0x00020001` `memory_object_create` (DW0-C)
 
-Create a zero-filled page-backed MemoryObject with an immutable size. Zero, unaligned, or overflowing byte_len and unknown flags are INVALID_ARGUMENT; with DW_MEMORY_OBJECT_CREATE_FLAG_ON_DEMAND, byte_len above 2^36 pages is INVALID_ARGUMENT; inaccessible output storage is BAD_ADDRESS; backing exhaustion is NO_MEMORY. Requested rights must be nonzero, known, and object-compatible, and failure publishes no handle.
+Create a zero-filled page-backed MemoryObject with an immutable size. Zero, unaligned, or overflowing byte_len and unknown flags are INVALID_ARGUMENT; with DW_MEMORY_OBJECT_CREATE_FLAG_ON_DEMAND, byte_len above 2^36 pages is INVALID_ARGUMENT; inaccessible output storage is BAD_ADDRESS; a create that finds no frames for its backing is NO_RESOURCES and may pass later, once owed finalization frees frames; NO_MEMORY is only an on-demand byte_len of more pages than the machine has usable frames, which never passes later. Requested rights must be nonzero, known, and object-compatible, and failure publishes no handle.
 
 | Register | Argument | Type | Direction | Object | Rights |
 |---|---|---|---|---|---|

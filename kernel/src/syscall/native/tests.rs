@@ -1039,3 +1039,35 @@ fn the_default_serve_serves_nothing_and_authorises_no_return() {
     assert_eq!(pass.returning(), None);
     assert_eq!(fault_gate_action(&pass), FaultGateAction::EndException);
 }
+
+/// DW2 §16.5: a pool refusal that waits returns to the program, as
+/// `Released` does, with its return authorised in the serve's hold; an
+/// authorised return always takes the preemption path, whatever the hold
+/// read, and a refused one ends through the invalid-return path.
+#[test]
+fn a_waiting_pass_returns_through_the_preemption_path_only_when_authorised() {
+    assert!(UserPageFaultOutcome::Waiting.returns_to_program());
+    for reschedule in [false, true] {
+        let mut runtime =
+            ScriptedFaultRuntime::new(UserPageFaultOutcome::Waiting, true, reschedule);
+        let mut frame = fault_frame();
+        let pass = runtime.serve_user_page_fault(0x5000, 0b110, &mut frame);
+        assert_eq!(pass.outcome(), UserPageFaultOutcome::Waiting);
+        assert_eq!(pass.returning(), Some(fault_return(Ok(()), reschedule)));
+        assert_eq!((runtime.authorizations, runtime.reschedule_reads), (1, 1));
+        assert_eq!(
+            fault_gate_action(&pass),
+            FaultGateAction::Return { reschedule: true }
+        );
+    }
+    let refused = crate::arch::x86_64::syscall::UserReturnError::InstructionNotExecutable;
+    let mut runtime = ScriptedFaultRuntime::new(UserPageFaultOutcome::Waiting, false, true);
+    let mut frame = fault_frame();
+    let pass = runtime.serve_user_page_fault(0x5000, 0b110, &mut frame);
+    assert_eq!(pass.returning(), Some(fault_return(Err(refused), false)));
+    assert_eq!((runtime.authorizations, runtime.reschedule_reads), (1, 0));
+    assert_eq!(
+        fault_gate_action(&pass),
+        FaultGateAction::InvalidReturn(refused)
+    );
+}

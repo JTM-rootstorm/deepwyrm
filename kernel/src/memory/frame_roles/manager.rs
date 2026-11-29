@@ -691,6 +691,12 @@ impl<const RANGE_CAPACITY: usize, const ROLE_CAPACITY: usize>
         self.allocator.available_frames()
     }
 
+    /// The frames the allocator was given at boot: every frame it may ever
+    /// hand out (DW2 §16.2 decision 10's usable frames).
+    pub(crate) fn initial_frames(&self) -> u64 {
+        self.allocator.initial_frames()
+    }
+
     /// Pages in the largest run one allocation can take now.
     pub(crate) fn largest_free_pages(&self) -> u64 {
         self.allocator.largest_free_pages()

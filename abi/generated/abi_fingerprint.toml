@@ -10,4 +10,4 @@ schema = "deepwyrm-abi-fingerprint-v1"
 abi_name = "Deepwyrm"
 abi_version = 0
 algorithm = "sha256"
-fingerprint = "83d23de4380530df16542e826c367f7884b9bd799e7faa37c215b4afbafd2d5d"
+fingerprint = "8d99bc6afd7bbbfe7699219f39825e545f1546673e9e7b46a316773d0dc8c4fe"

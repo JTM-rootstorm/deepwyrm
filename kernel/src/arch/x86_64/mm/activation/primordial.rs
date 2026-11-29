@@ -1093,12 +1093,15 @@ impl<const RANGE_CAPACITY: usize, const ROLE_CAPACITY: usize>
             // Every range the adapter will preflight, or `None` if one cannot be
             // formed (the adapter then fails at that range, before any pin).
             let (ranges, formed) = deferred_output_ranges(outputs);
-            let (atomic_pin, pinned, backing) = {
+            let (atomic_pin, pinned, backing, usable_frames) = {
                 let mut access = self.paging.guard_free_access(self.runtime.guard_free());
                 let mut paging = access.lock();
                 let mut user = paging
                     .guard_free_value()
                     .usercopy_process_address_space(root, process);
+                // The create's overcommit check reads it (DW2 §16.2
+                // decision 10).
+                let usable_frames = user.initial_frames();
                 let atomic_pin = match request {
                     NativeSyscallRequest::AtomicWake { address, .. } => Some(
                         crate::syscall::FAtomicUserAccess::pin_atomic_u32(&mut user, address),
@@ -1170,7 +1173,7 @@ impl<const RANGE_CAPACITY: usize, const ROLE_CAPACITY: usize>
                     }),
                     _ => None,
                 };
-                (atomic_pin, pinned, backing)
+                (atomic_pin, pinned, backing, usable_frames)
             };
             // An eager backing is built on and zeroed in steps, which may yield
             // (DW2 §10.8, §12.11 part 2 item 5).
@@ -1222,7 +1225,7 @@ impl<const RANGE_CAPACITY: usize, const ROLE_CAPACITY: usize>
                 atomic_pin,
                 pinned,
                 ranges,
-                backing_pages,
+                (backing_pages, usable_frames),
                 (backing, abandoned),
                 restartable,
             ) {
@@ -1324,7 +1327,7 @@ impl<const RANGE_CAPACITY: usize, const ROLE_CAPACITY: usize>
         atomic_pin: Option<Result<user_access::OwnedLiveAtomicU32, deepwyrm_abi::DwStatus>>,
         pinned: Option<[Option<user_access::OwnedLiveUserOutput>; 3]>,
         ranges: [Option<UserRange>; 3],
-        backing_pages: Option<u64>,
+        (backing_pages, usable_frames): (Option<u64>, u64),
         (backing, abandoned): (
             Option<Result<ObjectBackingGrant, deepwyrm_abi::DwStatus>>,
             Option<crate::memory::frame_roles::BackingAllocation>,
@@ -1372,6 +1375,7 @@ impl<const RANGE_CAPACITY: usize, const ROLE_CAPACITY: usize>
                         ),
                         backing_pages.unwrap_or(0),
                         backing,
+                        usable_frames,
                     );
                     let status = runtime.run_deferred_output_with(request, &mut access);
                     let (output, unused) = access.into_parts();
@@ -1537,7 +1541,15 @@ impl<const RANGE_CAPACITY: usize, const ROLE_CAPACITY: usize>
                 let queried = {
                     let mut guard = self.runtime.lock();
                     let mut runtime = guard.on(&mut self.owned);
-                    runtime.query_object_info(handle, topic)
+                    // DW2 M9: a pressure record's episode age is taken at
+                    // the clock the fault gate's refusals read, under the
+                    // same T as the record's copy.
+                    runtime.query_object_info(handle, topic).map(|mut encoded| {
+                        if let Ok(now) = crate::time::monotonic_now() {
+                            encoded.fill_waiting_ns(now);
+                        }
+                        encoded
+                    })
                 };
                 let mut access = self.paging.guard_free_access(self.runtime.guard_free());
                 let mut paging = access.lock();
@@ -8052,12 +8064,13 @@ impl<const RANGE_CAPACITY: usize, const ROLE_CAPACITY: usize>
             formed,
             "a parked create's outputs were formed before it allocated"
         );
-        let pinned = {
+        let (pinned, usable_frames) = {
             let mut access = self.paging.guard_free_access(self.runtime.guard_free());
             let mut paging = access.lock();
             let mut user = paging
                 .guard_free_value()
                 .usercopy_process_address_space(root, process);
+            let usable_frames = user.initial_frames();
             let mut owned = [None, None, None];
             let mut complete = true;
             for (index, range) in ranges.into_iter().enumerate() {
@@ -8077,9 +8090,9 @@ impl<const RANGE_CAPACITY: usize, const ROLE_CAPACITY: usize>
                     user.discard_owned_output(output)
                         .unwrap_or_else(|_| panic!("partial resumed output discard drifted"));
                 }
-                None
+                (None, usable_frames)
             } else {
-                Some(owned)
+                (Some(owned), usable_frames)
             }
         };
         let Some(pinned) = pinned else {
@@ -8120,7 +8133,7 @@ impl<const RANGE_CAPACITY: usize, const ROLE_CAPACITY: usize>
             None,
             Some(pinned),
             ranges,
-            Some(backing_pages),
+            (Some(backing_pages), usable_frames),
             (Some(backing), abandoned),
             restartable,
         ) {
@@ -8494,6 +8507,10 @@ impl<'runtime, 'roles, const RANGE_CAPACITY: usize, const ROLE_CAPACITY: usize>
         self.terminate_exception_with_remote_stops(record.task_exception().resource_policy())
     }
 
+    fn pause_before_touching_again(&mut self) {
+        pause_before_termination_retry();
+    }
+
     /// One hold of T serves the fault and, when the outcome returns to the
     /// program, authorises the frame's return and reads the reschedule
     /// request (DW2 §13.13 part c). A Stop at the safe point is `Retry`.
@@ -8525,11 +8542,16 @@ impl<'runtime, 'roles, const RANGE_CAPACITY: usize, const ROLE_CAPACITY: usize>
             // item 11): if this hold's safe point already ran it, this drain
             // skips it, `Released` is still returned, the touch comes again
             // and the next hold steps.
-            if let crate::syscall::native::UserPageFaultOutcome::Exhausted(status) = outcome
-                && runtime.serve_refusal_owed(status, refused)
-            {
-                runtime.take_owed_step(step_report::AdmissionWait::Fault);
-                outcome = crate::syscall::native::UserPageFaultOutcome::Released;
+            //
+            // A refusal that is not owed is classified (DW2 §16.4): the
+            // job's own ends it as before; a pool's waits, inside its grace.
+            if let crate::syscall::native::UserPageFaultOutcome::Exhausted(status) = outcome {
+                if runtime.serve_refusal_owed(status, refused) {
+                    runtime.take_owed_step(step_report::AdmissionWait::Fault);
+                    outcome = crate::syscall::native::UserPageFaultOutcome::Released;
+                } else {
+                    outcome = runtime.pool_refusal(status, refused);
+                }
             }
             crate::syscall::native::FaultPass::new(outcome, || {
                 // The frame is validated against the mappings this hold
@@ -11134,6 +11156,46 @@ impl<const RANGE_CAPACITY: usize, const ROLE_CAPACITY: usize>
                 )
             })
         })
+    }
+
+    /// A fault's `Exhausted(status)` the owed rule did not cure (DW2
+    /// §16.4), at one read of the monotonic clock: `Waiting` for a pool
+    /// refusal inside its grace, `Exhausted(status)` for the job's own
+    /// refusal, one past the grace, or one that cannot be classified. Each
+    /// pool refusal is recorded on the refusing groups' pressure records,
+    /// under this hold of T, and counted in the step report.
+    fn pool_refusal(
+        &mut self,
+        status: deepwyrm_abi::DwStatus,
+        refused: Option<FaultCharges>,
+    ) -> crate::syscall::native::UserPageFaultOutcome {
+        use crate::syscall::native::UserPageFaultOutcome as Outcome;
+        let exhausted = Outcome::Exhausted(status);
+        let Ok(now) = crate::time::monotonic_now() else {
+            return exhausted;
+        };
+        let classified = match (status, refused) {
+            (deepwyrm_abi::DW_STATUS_NO_RESOURCES, Some((first, second))) => {
+                crate::syscall::classify_quota_refusal(
+                    &self.core.registry,
+                    &mut self.core.tasks,
+                    first,
+                    second,
+                    now,
+                )
+            }
+            (deepwyrm_abi::DW_STATUS_NO_MEMORY, _) => crate::syscall::classify_memory_refusal(
+                &mut self.core.tasks,
+                self.own.scheduled().process,
+                now,
+            ),
+            _ => return exhausted,
+        };
+        step_report::pool_refused(classified.opened, classified.refusal);
+        match classified.refusal {
+            crate::syscall::PoolRefusal::Wait => Outcome::Waiting,
+            crate::syscall::PoolRefusal::Own | crate::syscall::PoolRefusal::Expire => exhausted,
+        }
     }
 
     fn map_memory(
