@@ -475,6 +475,20 @@ fn pause_before_termination_retry() {
     }
 }
 
+/// The pause before a touch a pool refused is given back to the program
+/// (DW2 §16.5), with IF clear and no T, P or S held. Its body is
+/// [`pause_before_termination_retry`]'s, so it acknowledges this CPU's
+/// pending TLB shootdown on every iteration (§10.16 F1), but it runs 1,024
+/// iterations, not 64: a waiting touch has nothing to do until userspace
+/// frees memory, and each pass takes T once, so a longer pause means fewer
+/// holds of T while it waits.
+fn pause_before_touching_again() {
+    for _ in 0..1_024 {
+        user_access::service_local_tlb_shootdown();
+        core::hint::spin_loop();
+    }
+}
+
 /// Waits, guard-free, for every published remote Stop's exact
 /// acknowledgement. The token keeps the wait out of any runtime-authority
 /// guard: a stopped CPU acknowledges from its own safe point, which may need
@@ -8508,7 +8522,7 @@ impl<'runtime, 'roles, const RANGE_CAPACITY: usize, const ROLE_CAPACITY: usize>
     }
 
     fn pause_before_touching_again(&mut self) {
-        pause_before_termination_retry();
+        pause_before_touching_again();
     }
 
     /// One hold of T serves the fault and, when the outcome returns to the

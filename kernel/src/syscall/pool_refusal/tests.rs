@@ -268,3 +268,48 @@ fn a_refusal_whose_charge_or_process_is_gone_ends_the_toucher() {
     );
     assert_eq!(fixture.refusals(fixture.root), (0, 0));
 }
+
+/// DW2 §16.4, per class: a job's group that limits only another class sets
+/// no page budget, so the first group that limits pages (the pool) holds the
+/// job's budget, and its refusal is the job's own, recorded nowhere.
+#[test]
+fn a_job_limited_only_in_another_class_is_refused_as_its_own_by_the_pool() {
+    let mut registry = Registry::new();
+    let mut tasks = Tasks::new();
+    let (root, root_owner) = tasks.create_root_group(&mut registry).unwrap();
+    let (pool, pool_handle) = tasks
+        .create_child_group(&mut registry, &root_owner)
+        .unwrap();
+    let pool_owner = registry.retain_internal_from_handle(&pool_handle).unwrap();
+    let (job, job_handle) = tasks
+        .create_child_group(&mut registry, &pool_owner)
+        .unwrap();
+    let job_owner = registry.retain_internal_from_handle(&job_handle).unwrap();
+    let (process, _) = tasks.create_process(&mut registry, &job_owner).unwrap();
+    tasks
+        .lower_group_limit(pool, DW_TASK_GROUP_LIMIT_MEMORY_PAGES, 150)
+        .unwrap();
+    tasks
+        .lower_group_limit(job, deepwyrm_abi::DW_TASK_GROUP_LIMIT_THREAD, 4)
+        .unwrap();
+    let tag = tasks.charge_tag(process).unwrap();
+    registry.set_charge_tag(process.object_id(), tag).unwrap();
+    registry.set_charge_pages(process.object_id(), 150).unwrap();
+    let object = process.object_id();
+    assert!(
+        crate::syscall::adapters::admit_charged_pages_together(
+            &registry,
+            &tasks,
+            (object, 1),
+            (object, 0)
+        )
+        .is_err()
+    );
+    assert_eq!(
+        classify_quota_refusal(&registry, &mut tasks, (object, 1), (object, 0), 1),
+        Classified::OWN
+    );
+    for group in [root.object_id(), pool.object_id(), job.object_id()] {
+        assert_eq!(tasks.group_pressure(group).unwrap().refusals(), 0);
+    }
+}

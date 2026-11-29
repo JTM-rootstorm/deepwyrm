@@ -11,6 +11,14 @@
 //! `DW_OBJECT_INFO_TASK_GROUP_PRESSURE_V1` and picks a job to end; with no
 //! policy, or one that cannot act, the kernel ends the toucher as before
 //! once the grace is spent.
+//!
+//! Which refusal is the job's own is decided per class: the nearest group
+//! is the first live group of the tag that sets a limit for the refused
+//! class. A tag names every group limited in any class, so a group that
+//! limits only another class is passed over, as admission in effect passes
+//! over it; a group limited in some other class can neither shield the
+//! group that holds the job's budget for this class nor turn a farther
+//! group's refusal into the job's own.
 
 use super::quota::{self, ChargeTag};
 use super::*;
@@ -90,7 +98,8 @@ impl Pressure {
 /// Which groups of a tag refuse one admission (DW2 §16.4).
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(crate) struct Refusers {
-    /// The first live group of the tag refuses: the job's own group.
+    /// The nearest group refuses: the first live group of the tag that
+    /// limits the class, the one holding the job's own budget for it.
     pub(crate) nearest: bool,
     /// The live groups after it that refuse, nearest first.
     pub(crate) farther: ChargeTag,
@@ -101,8 +110,9 @@ impl<const GROUPS: usize, const PROCESSES: usize, const THREADS: usize, const HA
 {
     /// Which groups of `tag` refuse `needed` more of `class` given each
     /// group's `usage`, walking the tag as [`Self::admit_quota`] does: a
-    /// group that has finalized is skipped, and the first live group is the
-    /// nearest.
+    /// group that has finalized is skipped, and so is a group that sets no
+    /// limit for `class`, which never refuses it. The first live group that
+    /// limits `class` is the nearest.
     pub(crate) fn quota_refusers(
         &self,
         tag: &ChargeTag,
@@ -123,8 +133,10 @@ impl<const GROUPS: usize, const PROCESSES: usize, const THREADS: usize, const HA
                 .get(class)
                 .copied()
                 .unwrap_or(quota::UNLIMITED);
-            let refuses =
-                limit != quota::UNLIMITED && usage(object).saturating_add(needed) > limit as usize;
+            if limit == quota::UNLIMITED {
+                continue;
+            }
+            let refuses = usage(object).saturating_add(needed) > limit as usize;
             if first {
                 refusers.nearest = refuses;
                 first = false;

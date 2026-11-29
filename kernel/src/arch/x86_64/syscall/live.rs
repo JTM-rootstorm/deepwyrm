@@ -1923,11 +1923,11 @@ unsafe fn native_runtime_user_page_fault<
     // A touch a pool refused waits by faulting again (DW2 §16.5): it pauses
     // with no lock held, then gives the CPU away only as a parked call
     // does, when its quantum is spent or a wake asks for it.
-    let has_request = if waiting && has_request {
-        wait_before_touching_again::<R>(context)
-    } else {
-        has_request
-    };
+    if waiting {
+        // SAFETY: the frame is still on this Thread's bound stack.
+        unsafe { return_after_waiting::<R>(context, frame) };
+        return;
+    }
     // Return as the timer gate does, but without a fresh quantum: a thread
     // that faults often must still expire. Only a switch arms one, for the
     // Thread that resumes.
@@ -1965,14 +1965,78 @@ unsafe fn native_runtime_user_page_fault<
             }
         }
     }
-    if waiting {
-        // As after a parked call's yield: a quantum the preemption above
-        // consumed without a switch is armed again, so a Thread that keeps
-        // waiting still expires and yields. One still armed is kept.
+    poll_timer_return_stop(context);
+    drain_source_here(crate::arch::x86_64::step_report::DrainSource::Other);
+}
+
+/// The return of a waiting touch (DW2 §16.5), after its pause: as the
+/// timer gate returns, it gives the CPU away when a request is pending and
+/// arms a quantum when none is armed, looping until the arm reports no
+/// expiry, since an expiry during the arm must be consumed before CPL3
+/// (`arm_current_normal_quantum`). Then the frame is authorised again (the
+/// pause and these holds came after the serve's) and the final Stop poll
+/// runs. A switch hands the frame to the timer gate's own loop for the
+/// Thread that resumes, as the fault gate's switch does.
+///
+/// The timer gate's loop is not reused as it is: it would also allow a
+/// teardown step and file this CPU's holds under the gate's drain source.
+///
+/// # Safety
+///
+/// The caller is the fault gate on the current Thread's bound kernel stack,
+/// with `frame` on that stack and no carrier reborrow live.
+#[allow(
+    unsafe_code,
+    reason = "the fault frame stays on the current Thread's bound stack; carrier reborrows are scoped"
+)]
+unsafe fn return_after_waiting<
+    R: crate::syscall::native::NativeSyscallFrameRuntime
+        + crate::syscall::native::NativeRendezvousRuntime,
+>(
+    mut context: *mut (),
+    frame: &mut super::frame::RawCpl3TimerReturnFrame,
+) {
+    let mut has_request = wait_before_touching_again::<R>(context);
+    loop {
+        if has_request {
+            let plan = {
+                // SAFETY: [CARRIER] scoped reborrow; the previous one has ended.
+                let runtime = unsafe { &mut *context.cast::<R>() };
+                // SAFETY: this is a safe-boundary gate on the current Thread's bound kernel
+                // stack, the trait method's `# Safety`; the plan is consumed immediately below.
+                unsafe { runtime.prepare_preemption() }
+            };
+            match plan {
+                crate::syscall::native::NativePreemptionPlan::Return => {}
+                crate::syscall::native::NativePreemptionPlan::Switch(plan) => {
+                    switch_kernel_context(plan);
+                    drain_source_here(crate::arch::x86_64::step_report::DrainSource::Fault);
+                    context = current_runtime_context::<R>().unwrap_or_else(|| halt_forever());
+                    // SAFETY: [CARRIER] `context` was re-read from this CPU's binding after the
+                    // switch.
+                    let runtime = unsafe { &mut *context.cast::<R>() };
+                    if let Err(error) = runtime.resume_timer_preemption(frame) {
+                        invalid_bound_return::<R>(context, error);
+                    }
+                    // SAFETY: the frame is still on this Thread's bound stack.
+                    unsafe { native_runtime_timer_pre_iret::<R>(context, frame) };
+                    return;
+                }
+            }
+        }
         poll_timer_return_stop(context);
-        let _expired_during_arm = arm_current_normal_quantum();
-        // The pause and the reads above took holds after the serve's: the
-        // frame is authorised again, as the timer gate does after its own.
+        let expired_during_arm = arm_current_normal_quantum();
+        poll_timer_return_stop(context);
+        if !expired_during_arm {
+            break;
+        }
+        has_request = {
+            // SAFETY: [CARRIER] scoped reborrow; the previous one has ended.
+            let runtime = unsafe { &mut *context.cast::<R>() };
+            runtime.has_reschedule_request()
+        };
+    }
+    {
         // SAFETY: [CARRIER] scoped reborrow; the previous one has ended.
         let runtime = unsafe { &mut *context.cast::<R>() };
         if let Err(error) = runtime.authorize_timer_return(frame) {

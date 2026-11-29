@@ -190,10 +190,11 @@ fn a_refusal_by_the_job_s_own_group_is_nearest_and_by_the_pool_is_farther() {
 }
 
 #[test]
-fn a_group_unlimited_in_the_class_never_refuses_and_a_dead_one_is_skipped() {
+fn a_group_not_limiting_the_class_is_skipped_and_so_is_a_dead_one() {
     let mut fixture = groups(100, 60);
-    // Limited only in the thread class: the job's group is still the tag's
-    // nearest, and it does not refuse pages, so a full pool is farther.
+    // The job's group limits only threads: the tag names it first, but it
+    // sets no page limit, so the pool is the first group that limits pages
+    // and its refusal is the job's own.
     let mut registry = ObjectRegistry::<OBJECTS>::new();
     let mut tasks = Tasks::new();
     let (_, root_owner) = tasks.create_root_group(&mut registry).unwrap();
@@ -213,12 +214,22 @@ fn a_group_unlimited_in_the_class_never_refuses_and_a_dead_one_is_skipped() {
         .lower_group_limit(job, DW_TASK_GROUP_LIMIT_THREAD, 4)
         .unwrap();
     let tag = tasks.charge_tag(process).unwrap();
-    let refusers = tasks.quota_refusers(&tag, MEMORY_PAGES_CLASS, 5, |_| 9);
-    assert!(!refusers.nearest);
     assert_eq!(
-        refusers.farther.groups().collect::<std::vec::Vec<_>>(),
-        [pool.object_id()]
+        tag.groups().collect::<std::vec::Vec<_>>(),
+        [job.object_id(), pool.object_id()]
     );
+    let refusers = tasks.quota_refusers(&tag, MEMORY_PAGES_CLASS, 5, |_| 9);
+    assert!(refusers.nearest);
+    assert!(refusers.farther.is_empty());
+    // The thread class asks the job's group, which limits it.
+    let threads = tasks.quota_refusers(
+        &tag,
+        quota::object_class(deepwyrm_abi::DW_OBJECT_TYPE_THREAD).unwrap(),
+        1,
+        |_| 4,
+    );
+    assert!(threads.nearest);
+    assert!(threads.farther.is_empty());
     // A tag naming a group that is gone: it is skipped, and the next live
     // group is the nearest.
     // An identity no TaskGroup record holds stands for a group that is gone.
@@ -280,5 +291,63 @@ fn each_group_keeps_its_own_record_and_the_root_is_found_from_a_process() {
     assert_eq!(
         fixture.tasks.refuse_pressure(job, 1_000 * MS + GRACE_NS),
         Some((Verdict::Wait, true))
+    );
+}
+
+/// An inner group with no page limit, made inside the job's group (as a job
+/// able to create groups could), does not shield the job's budget group:
+/// that group is still the nearest for pages, and its refusal the job's own.
+#[test]
+fn an_inner_group_without_a_page_limit_does_not_shield_the_budget_group() {
+    let mut registry = ObjectRegistry::<OBJECTS>::new();
+    let mut tasks = Tasks::new();
+    let (_, root_owner) = tasks.create_root_group(&mut registry).unwrap();
+    let (pool, pool_handle) = tasks
+        .create_child_group(&mut registry, &root_owner)
+        .unwrap();
+    let pool_owner = registry.retain_internal_from_handle(&pool_handle).unwrap();
+    let (job, job_handle) = tasks
+        .create_child_group(&mut registry, &pool_owner)
+        .unwrap();
+    let job_owner = registry.retain_internal_from_handle(&job_handle).unwrap();
+    let (inner, inner_handle) = tasks.create_child_group(&mut registry, &job_owner).unwrap();
+    let inner_owner = registry.retain_internal_from_handle(&inner_handle).unwrap();
+    let (process, _) = tasks.create_process(&mut registry, &inner_owner).unwrap();
+    tasks
+        .lower_group_limit(pool, DW_TASK_GROUP_LIMIT_MEMORY_PAGES, 100)
+        .unwrap();
+    tasks
+        .lower_group_limit(job, DW_TASK_GROUP_LIMIT_MEMORY_PAGES, 60)
+        .unwrap();
+    tasks
+        .lower_group_limit(inner, DW_TASK_GROUP_LIMIT_THREAD, 4)
+        .unwrap();
+    let tag = tasks.charge_tag(process).unwrap();
+    assert_eq!(
+        tag.groups().collect::<std::vec::Vec<_>>(),
+        [inner.object_id(), job.object_id(), pool.object_id()]
+    );
+    let (job_id, pool_id) = (job.object_id(), pool.object_id());
+    let usage = |job_usage: usize, pool_usage: usize| {
+        move |group: ObjectId| {
+            if group == job_id {
+                job_usage
+            } else if group == pool_id {
+                pool_usage
+            } else {
+                0
+            }
+        }
+    };
+    // The job's own budget refuses: the job's, not the pool's.
+    let own = tasks.quota_refusers(&tag, MEMORY_PAGES_CLASS, 10, usage(55, 60));
+    assert!(own.nearest);
+    assert!(own.farther.is_empty());
+    // The pool alone refuses: a pool refusal, the pool farther.
+    let pooled = tasks.quota_refusers(&tag, MEMORY_PAGES_CLASS, 10, usage(20, 95));
+    assert!(!pooled.nearest);
+    assert_eq!(
+        pooled.farther.groups().collect::<std::vec::Vec<_>>(),
+        [pool_id]
     );
 }
