@@ -3408,3 +3408,28 @@ Each is the coordinator's recommendation, built because Mike said not to stop; h
 - No strict commit-accounting mode: no platform asks for one, and it needs pages charged but not backed in every usage figure. If wanted it is a create flag that charges the object's whole size at create.
 - No per-job OOM score: no launcher has one to give. The policy function takes candidates as a list so a score is one more field.
 - Cleanup B follows M9; "later" (2 MiB user pages) follows Cleanup B as M10.
+
+## 17. Cleanup B: design (2026-11-29)
+
+§14's scope B, placed after M9 (§16.9). Every item the production kernel compiles and never uses is deleted, moved under `cfg(test)`, or kept with a reason beside it; then the production-active `allow(dead_code)` attributes come off, so the production warning gate fails on new dead code.
+
+**The list is `Plans/DW2_CLEANUP_B_TRIAGE.md`** (422 lines): each of the 280 places of §14's forced-lint log with its definition, every reference, its class (D delete, T `cfg(test)`, K keep with a reason), the tests that go or move, the 196 `dead_code` attributes with which are active in production (97), and five work packages. It was made read-only by an Opus agent at Deepwyrm `461b028` from `.tmp/coord/cl-deadcode.log` and a reference scan; nothing was built. It is a reading, not a proof: the worker of each package runs the forced lint first (`--force-warn dead_code --force-warn unused_imports` on the production kernel, §14) and treats a disagreement between the lint and the triage as something to report, not to resolve silently. The five "multiple associated items" warnings did not name their members; the lint run confirms those sets.
+
+**The five decisions the triage left** (§5 there), decided by the coordinator (Mike was away; §16.9's standing applies):
+1. The unused `queue_mapping_releases` import in `adapters.rs`: deleted. An unused import guards nothing.
+2. The q35 interrupt counters go with the terminal freeze. Tests that asserted counter values assert the lifecycle those counters stood for (masked, pending, acknowledged), or go when another test already asserts it; each is named in the worker's report.
+3. The scheduler's preemption depth, which production reads and never raises: deleted (the depth, its mutators in scheduler and execution, its two errors, the check in the preempt path, the snapshot field, and the tests of the depth alone). The preempt path's `.text` changes; the change is the removed read and nothing else, shown by the diff of the function's disassembly.
+4. The immutable boot-module chain (no production caller since DW0): deleted, with its role and backing kinds and their match arms; tests that used it as "an external backing" use `DeviceMmio`. If the ABI schema names the object kind, the schema is not touched: the kernel-internal chain goes and the worker reports the ABI name.
+5. Constructors a compile-fail fixture names (`FrameRoleManager::from_boot_map`, `ObjectRegistry::release_creation`, the f13 fixtures' `prepare_suspend` forms, `PagingLock::acquire`, and the others §4.3 of the triage lists): kept, each with `#[allow(dead_code, reason = "...")]` naming the fixture. A compile-fail fixture is a behaviour test (CLAUDE.md §9). `LivenessEvent::QuantumExpired` is deleted and the enum's remaining variants keep their numbers by explicit discriminants, since host GDB reads them.
+
+**Rules, as §14.1's, for every package.**
+- A test is deleted only if everything it asserts is behaviour of the deleted item. A test that reaches live code through a deleted entry is pointed at the entry production uses, when one exists with the same contract; otherwise the entry moves under `cfg(test)`. A test the worker is unsure of is reported, not deleted.
+- The production kernel's `.text` is compared before and after each package: identical for B, for C apart from decision 3, and for D apart from decision 4; for A and E, and for decisions 3 and 4, every difference is named function by function.
+- The module-wide allow a package makes unnecessary comes off in that package, and the production build is then warning-free for that module with the lint not forced. An allow that covers only host-library or host-test dead code keeps or gains the condition `not(deepwyrm_production_product)`.
+- `deepwyrm_integrated` is not touched (§14.1 part 3). Every compile-fail harness runs after every package.
+- Lint ratchet rows only fall. No new `allow` without a reason string.
+- A module that the deletions leave under 1,500 lines is not otherwise reorganised; this stage moves nothing for tidiness.
+
+**Packages, in this order, one lane (`cleanup-b`), one Opus worker each, each committed by the coordinator before the next starts:** B syscall, C task, A device and time, D memory/object/handle/wait, E arch/boot/debug, as the triage's §6 bounds their files. After A and after E: `dev-boot --check` plain, `--kvm`, `--kvm --smp`. At the end: `xtask check`, `xtask test host`, the forced lint showing nothing but the K items, and the count of `dead_code` attributes left with what each covers.
+
+**Exit.** The production kernel builds with `dead_code` and `unused_imports` not allowed module-wide anywhere, the K items each carry their reason, and the record names every deleted test with what it asserted.
