@@ -3300,3 +3300,111 @@ Shared serves waited 3.0 to 3.6 s in all for those holds, about 11 µs a wait. A
 **Two things found at the exit.**
 - *`t-lock` can pass a record by 1 to 4 bytes* when every value has 17 digits; in microseconds that is about three thousand years, and the line is tested at ten digits. Recommended to Mike: accept as it is. If he does not, its two `-longest-us` fields are renamed with the first report change of M9.
 - *An occasional long hold in a syscall.* In 6 of the 8 `--kvm --smp` boots of the exit pair, and in 2 of 5 boots of the pair before it (`df06930` + `177e45a`, booted again in pinned lanes for this), one syscall held T for 8 to 22 ms in the second boot, with one hold of P of 7 to 12 ms inside it and outside any step; in the nine boots of the three builds before that, earlier the same day, the longest was 3.3 ms. So the exit change did not cause it. Whether it is a kernel hold or a vCPU the host descheduled is not known. Scheduled: one look at M9's entry (which syscall, and whether it shows without KVM's wall time), unless Mike drops it.
+
+## 16. M9: overcommit and the out-of-memory path: design (2026-11-29)
+
+Mike, 2026-11-29: "complete the memory stack. Do not stop until it's done." With that the coordinator settles the open questions below by its own recommendations and builds; each choice made in Mike's place is listed in §16.9 for him to overturn. Read at Deepwyrm `801ba93` and Wyrmroot `7ab7ee3`. Sources used: §11 (the direction), §8 (M6), §10 (M5's budget rule), §13.12 part b (the owed rule), two read-only surveys of the kernel's exhaustion paths and of system-init's job handling, and the code named below. Prior art: Linux's `oom_kill.c` and `mm_overcommit` documentation, as §11 maps them; not read again for this design.
+
+### 16.1 What happens today
+
+- *Who can run out of what.* system-init makes one "jobs" TaskGroup whose MEMORY_PAGES limit is free RAM less the resident reserve (max of 256 MiB and an eighth of free), and each job a child group limited to its budget, min(half the jobs limit, the platform cap). Every frame a job causes is charged: touched pages, index nodes, page tables. So jobs cannot take the machine's last frame; what several jobs can do, each inside its own budget, is fill the jobs group. In the check boot (2 GiB, budget 512 MiB, four shell jobs) four jobs are enough.
+- *What the kernel does then.* A first touch whose charge a limited group refuses (`admit_fault_charges`, `NO_RESOURCES`), or that finds no frame (`NO_MEMORY`), ends the touching Process with `DW_TERMINATION_RESOURCE_POLICY` unless the refusal is owed (§13.12 part b). It does not matter whether the group that refused was the job's own or the pool above it, so the job that touches next dies, not the job that holds the memory (§9, "Global frame exhaustion kills whichever process touches next").
+- *An on-demand create* is refused only above 2^36 pages; nothing compares it with RAM.
+- *A page fault cannot block.* The gate returns to the program, retries its hold of T, or ends the Process. `Released` (an owed refusal that took an owed step) returns so the touch faults again.
+
+### 16.2 Decisions
+
+1. **Two kinds of refusal.** A refusal is the job's *own* when the nearest live limited group of either charge's tag refuses (tags list limited groups nearest first; a job's own group is that group). It ends the Process as today: the job spent its budget. A refusal is a *pool* refusal when only farther groups refuse, or when no frame is free (`NO_MEMORY`). A pool refusal is nobody's fault in particular, and it is the one M9 changes.
+2. **A pool refusal waits, by faulting again.** The fault is not served and the Process is not ended: the thread gives up the CPU and returns to the program, where the touch faults again. This reuses the return a `Released` fault already takes. It is a poll, not a block: the exception path has no blocked operation and building one (a wait entry, a wake from every free and uncharge, Stop and terminal handling of a thread blocked in a fault) would be new machinery in the stop protocol for a state that lasts until userspace kills a job. The cost is that a waiting thread uses CPU when nothing else is ready on its CPU; bounded by the grace below.
+3. **The wait is bounded in the kernel.** Each TaskGroup record keeps a pressure record. A pool refusal at a group opens an episode there if none is open, or if the last refusal there is older than `QUIET` (250 ms: the waiters stopped coming, so the old episode is over). A refusal whose episode is younger than `GRACE` (2 s) waits; an older one ends the touching Process exactly as today. So with no policy service, or one that cannot act, behaviour degrades to today's after two seconds. `NO_MEMORY` is recorded at the root TaskGroup.
+4. **Userspace learns of it by reading, not by a signal.** A new object-info topic on a TaskGroup, `DW_OBJECT_INFO_TASK_GROUP_PRESSURE_V1` (INSPECT), returns the group's refusal count, the age of its open episode and the count of refusals that expired. system-init already runs a 25 ms tick and already reads the jobs group's memory record; it reads the pressure record in the same tick. No new object kind, signal, wait source or syscall: a TaskGroup has no WAIT right today and a kernel-raised signal from the fault path would need T-free wake plumbing. 25 ms of latency against a 2 s grace is nothing. §11's "watermark signal" is the memory record init already reads (`usage`, `limit`, `free_pages`); init acts on a refusal, not before one, because a waiting toucher loses time and nothing else.
+5. **The policy is system-init's.** When the jobs group or the root shows an open episode, init picks the job charged the most pages (ties: the newest job) and terminates its TaskGroup through the path `terminate` uses. Residents are never candidates: their groups are not under the jobs group. The job's result is classified `out-of-memory`, a new WRLJ classification (minor 4), so the shell says why. Init kills one job per episode and does not pick another until that job's cleanup is done and a refusal newer than the kill is seen.
+6. **What the kernel reserves for the service:** nothing new. The resident reserve of M5 is that reserve: the jobs group's limit keeps jobs out of it, and init's own touches are charged above the jobs group.
+7. **A parked fault and the stop rules (§8.5):** a waiting thread is in user mode or in the gate with no lock held, so a Stop reaches it as it reaches any thread that faults; nothing is parked.
+8. **Kernel-internal allocations** (page tables, index nodes) inside a fault follow the fault: pool refusal, so wait. Inside a syscall they return the status as today.
+9. **Syscalls do not wait.** `memory_object_commit`, a fill-in, an eager create and a map return `NO_RESOURCES` or `NO_MEMORY` to the caller as today and open no episode: the program asked for memory and is told there is none, which it can handle. Only a touch, which cannot be told, waits.
+10. **The heuristic overcommit check.** An on-demand create of more pages than the machine has usable frames is refused with `NO_MEMORY`. Usable frames are the allocator's initial frames.
+11. **Eager create's status.** The schema says backing exhaustion at create is `NO_MEMORY`; the code returns `NO_RESOURCES` (`primordial.rs`, `begin_backing`, `allocate_on_demand_backing`, `extend_backing`). The code follows the schema, unless a consumer in Wyrmroot or the SDK distinguishes the two for a create, in which case the worker stops and reports.
+
+### 16.3 Kernel: the pressure record (new module `task/pressure.rs`, host-tested)
+
+```rust
+pub(crate) const GRACE_NS: u64 = 2_000_000_000;
+pub(crate) const QUIET_NS: u64 = 250_000_000;
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(crate) struct Pressure { since: Option<u64>, last: u64, refusals: u64, expired: u64 }
+
+pub(crate) enum Verdict { Wait, Expire }
+
+impl Pressure {
+    /// One pool refusal at `now` (monotonic ns).
+    pub(crate) fn refuse(&mut self, now: u64) -> Verdict;
+    /// Age of the open episode at `now`; 0 when none is open.
+    pub(crate) fn waiting_ns(&self, now: u64) -> u64;
+}
+```
+
+`refuse`: when `since` is `None` or `now - last > QUIET_NS`, `since = now`. Then `last = now`, `refusals += 1`. `Expire` (and `expired += 1`) when `now - since >= GRACE_NS`, else `Wait`. `waiting_ns`: 0 when `since` is `None` or `now - last > QUIET_NS`; otherwise `max(1, now - since)`. All arithmetic saturating; a `now` earlier than `last` counts as equal. `TaskGroupRecord` gains `pressure: Pressure`, written only under T.
+
+Tests: the first refusal opens and waits; refusals inside the grace wait; the first at or past the grace expires and so does each after it while they keep coming; a gap longer than `QUIET_NS` opens a new episode that waits; `waiting_ns` is 0 before any refusal and after a quiet gap, and at least 1 in an open episode.
+
+### 16.4 Kernel: classifying a refusal
+
+`TaskAuthority` gains `quota_refusers(tag, class, needed, usage) -> Refusers`, beside `admit_quota` and walking the tag as it does: `nearest: bool` (the first live limited group in the tag refuses) and the refusing groups after it (at most `MAX_LIMITED_ANCESTORS`). `admit_fault_charges` keeps its admission as it is and, on a refusal, the serve asks the refusers for both charges with the same `usage` closures the admission used (the second charge's shared-group sum included).
+
+In `serve_user_page_fault`, where a refusal is today found not owed and returned as `Exhausted`:
+- `NO_RESOURCES` with `nearest` set for either charge: `Exhausted`, as today.
+- `NO_RESOURCES` otherwise: `refuse(now)` on every refusing group's record. Any `Expire`: `Exhausted`. Else the new outcome `UserPageFaultOutcome::Waiting`.
+- `NO_MEMORY` (the commit and the table candidate): `refuse(now)` on the root TaskGroup's record; `Expire` is `Exhausted`, `Wait` is `Waiting`.
+
+The order with the existing rules does not change: the windows are closed and admission retried first, then the owed rule, then this. `now` is the kernel's monotonic clock as the wait engine reads it; one read per refusal.
+
+### 16.5 Kernel: the gate
+
+`fault_gate_action` maps `Waiting` as it maps `Released`, with `reschedule` forced on: `Return { reschedule: true }`. In `native_runtime_user_page_fault`, a `Waiting` pass first pauses as `pause_before_termination_retry` does (IF clear, no lock held, this CPU's pending TLB shootdown serviced on every iteration: §10.16 F1 is the reason, and the pause must keep it), then takes the preemption path. If `prepare_preemption` requires an expired quantum or a pending request to switch, the worker finds the narrowest way to make a waiting thread yield to a ready one (the parked calls' `YieldCurrent` is the model) and reports what it used; a waiting thread must never hold T, P or S while it waits, and must still be stoppable. The step report counts a `Waiting` pass as its own `FaultPass`.
+
+`fault_gate_action` is host-tested today; `Waiting` gets its arm and tests (authorised return, refused return).
+
+### 16.6 Kernel: the info topic, the create check, the report
+
+- *Schema* (`abi/schema/syscalls.toml`, then `xtask abi generate`): topic `DW_OBJECT_INFO_TASK_GROUP_PRESSURE_V1`, next free topic number, and
+
+  ```
+  DwTaskGroupPressureInfoV1 { size: u32, version: u32 = 1, refusals: u64, waiting_ns: u64, expired: u64, reserved: u64 = 0 }
+  ```
+
+  little-endian, 40 bytes, INSPECT on a TASK_GROUP handle, `WRONG_OBJECT_TYPE` otherwise, built beside `task_group_memory_info` in `handle/service.rs`. The schema's create documentation gains decision 10's refusal.
+- *Create.* `memory_object_create_owned` refuses an on-demand create of more pages than `initial_frames()` with `NO_MEMORY`, before any admission; the manager exposes the figure. Host test at the boundary (equal admits, one more refuses).
+- *Decision 11*, with a host test of an eager create that finds no frames.
+- *Report.* One new line, `pressure waits=<n> expired=<n> episodes=<n>`, from counters the serve bumps; within 192 bytes at 17-digit values and in the record-length test. And §15.9's look: a line `t-longest call=<syscall number, or 0 outside a syscall> us=<n>` for the longest hold of T outside a step, so the next boots say which call holds it for 8 to 22 ms.
+
+### 16.7 Wyrmroot
+
+Built after the kernel lane, against its commit, with the Deepwyrm pin and fingerprint moved (`toolchain/versions.toml`, the three `rev`s in `Cargo.toml`) and the SDK repinned and rebuilt with it.
+
+- *Runtime.* `wyrmroot_runtime::query_task_group_pressure`, beside `query_task_group_memory`.
+- *Policy* (`userspace/system-init/src/oom.rs`, pure, host-tested): `choose(candidates: &[(JobId, charged_pages, launch_order)]) -> Option<JobId>`, the most pages, ties to the newest; and the episode state machine: `Idle`; on an open episode (`waiting_ns != 0` at the jobs group or at init's root group) choose and terminate, `Killing { job, refusals_at_kill }`; back to `Idle` when that job's cleanup is done; a new kill only when `refusals` has advanced past `refusals_at_kill` in an open episode. No candidate (no job, or every job already terminating): nothing, and the kernel's grace decides.
+- *Wiring.* One call from the resident tick, after the job poll: two pressure reads; per-job memory reads only when an episode is open. The kill uses `terminate_task_group` and `commit_terminate` as the `Terminate` request does, and marks the job's record so its result is `out-of-memory`.
+- *Protocol.* WRLJ minor 4 adds the classification `OutOfMemory`; wyrmsh prints `classification=out-of-memory`. A minor-3 peer never sees it (the versioning rule of `wyrmroot-launch-proto`).
+- *Probe.* `bin/hello hog <mib>` maps one on-demand object, touches `<mib>` MiB a page at a time, prints `hog ok` and holds as the `hold-*` modes hold. The check starts hogs sized from the plan line the boot already prints, so that all but the last fit the jobs group and the last does not; then requires: exactly one job result `classification=out-of-memory`, and it is one of the earlier (larger) hogs; the last hog prints `hog ok`; the kernel's `pressure` line has `waits` above 0, `expired=0`; `usage-check mismatches=0`. The remaining hogs are terminated and the jobs group's usage returns to what it was before the probe.
+- *Second probe, the fallback.* Not built in the guest: it needs init's policy off. The kernel's expiry is host-tested (§16.3, §16.4).
+
+### 16.8 Order, checks, review
+
+1. Kernel lane `m9-kernel` (Opus worker): §16.3 to §16.6, the four routine checks, and `dev-boot --check` plain, `--kvm`, `--kvm --smp` against Wyrmroot `7ab7ee3` with the pin check satisfied by a lane-local Wyrmroot repin if the fingerprint moves (it does). The coordinator reviews the diff against this section and re-runs every check.
+2. Wyrmroot lane `m9-oom` (Opus worker): §16.7, fmt, clippy, unit tests, the three boots.
+3. Independent security review of both diffs (CLAUDE.md §1): Opus, read-only, on the exact pair; the coordinator reviews as well (Mike, 2026-11-15).
+4. SDK repin and rebuild, `dev-boot --check --sdk`.
+5. Merge, record as built here, M9's exit.
+
+### 16.9 Decided in Mike's place
+
+Each is the coordinator's recommendation, built because Mike said not to stop; he can overturn any of them.
+- §15.9's `t-lock` line is accepted as it is (1 to 4 bytes over only at 17-digit values).
+- §15.9's look at the long hold is kept and built as the `t-longest` line (§16.6).
+- A pool refusal waits by faulting again, with no blocked state (decision 2), and userspace polls (decision 4).
+- `GRACE` 2 s, `QUIET` 250 ms.
+- No strict commit-accounting mode: no platform asks for one, and it needs pages charged but not backed in every usage figure. If wanted it is a create flag that charges the object's whole size at create.
+- No per-job OOM score: no launcher has one to give. The policy function takes candidates as a list so a score is one more field.
+- Cleanup B follows M9; "later" (2 MiB user pages) follows Cleanup B as M10.
