@@ -1,4 +1,4 @@
-use super::super::{MapError, MappingPermissions, PageTableRoot};
+use super::super::{LARGE_PAGE_SIZE, MapError, MappingPermissions, PageTableRoot};
 use super::touched_leaf::{TouchedLeaf, TouchedLeafPlace, TouchedLeafWriter, check_root};
 use super::*;
 
@@ -337,6 +337,51 @@ where
         Ok(true)
     }
 
+    /// Publishes the large leaf of the 2 MiB slot at `slot` of the on-demand
+    /// `mapping` (DW2 §18.1 decisions 2 and 6): the object's large run there,
+    /// with the mapping's permissions, its missing PDPT and PD from this
+    /// publisher's candidates, in one journal. The slot's page-directory
+    /// entry must be 0. See [`super::large_leaf::publish_large_leaf`].
+    #[cfg_attr(
+        not(all(deepwyrm_integrated, target_os = "none", target_arch = "x86_64")),
+        allow(
+            dead_code,
+            reason = "the live large serve is its only caller outside tests"
+        )
+    )]
+    pub(crate) fn publish_large_leaf(
+        &mut self,
+        mapping: &Mapping,
+        slot: u64,
+    ) -> Result<(), X86AddressSpacePublishError<T::Error>> {
+        validate_mapping_batch(
+            self.roles,
+            self.address_space,
+            self.region,
+            core::slice::from_ref(mapping),
+        )?;
+        let mut journal = OwnedPageTableJournal::<
+            _,
+            RANGE_CAPACITY,
+            ROLE_CAPACITY,
+            CANDIDATE_CAPACITY,
+            ENTRY_CAPACITY,
+            INVALIDATION_CAPACITY,
+        >::new(
+            self.target,
+            self.storage,
+            self.roles,
+            self.root_identity,
+            self.root.physical_limit(),
+            self.candidates,
+        )
+        .map_err(X86AddressSpacePublishError::FrameRole)?;
+        super::large_leaf::publish_large_leaf(self.root, &mut journal, mapping, slot)?;
+        journal
+            .publish()
+            .map_err(X86AddressSpacePublishError::Journal)
+    }
+
     /// One walk from the root to the leaf a touch at `address` of `mapping`
     /// needs, writing nothing (DW2 §13.16 part e1): this publisher's
     /// [`TouchedLeafWriter::find_touched_leaf`], whose place carries this
@@ -481,6 +526,7 @@ where
         validate_mapping_batch(self.roles, self.address_space, self.region, before)?;
         validate_mapping_batch(self.roles, self.address_space, self.region, after)?;
         let span = changed_span(self.roles, before, after)?;
+        let span = self.widen_to_large_leaves(span)?;
         let pool = self.candidate_counts();
         let first = first_mapping_start(before, after);
         let result = self.publish_batches(before, after, first, span, pool);
@@ -576,6 +622,8 @@ where
         let mut cursor = from;
         let mut staged = 0_usize;
         let mut stopped = None;
+        // Large leaves this journal clears (DW2 §18.1 decision 4).
+        let mut cleared = 0_u64;
         // Places in the old and new backings' chains: addresses only grow,
         // so each mapping costs one chain walk (DW2 M3 review D1).
         let mut old_run = None;
@@ -622,6 +670,30 @@ where
                     stopped = Some(page_address);
                     break 'pages;
                 }
+                // I2: at the stretch's first page and at each slot's base,
+                // a large leaf of the on-demand `old` mapping there is
+                // cleared in this journal first. Every slot meeting the
+                // stretch is met at one of the two. The page's own plan then
+                // finds no leaf under the cleared entry.
+                if let Some(mapping) = old
+                    && (page_address == address || page_address.is_multiple_of(LARGE_PAGE_SIZE))
+                    && journal
+                        .roles()
+                        .is_on_demand(mapping.backing().backing_identity())
+                    && super::large_leaf::clear_large_leaf(
+                        self.root,
+                        &mut journal,
+                        mapping,
+                        page_address,
+                    )?
+                {
+                    cleared += 1;
+                    staged += 1;
+                    if !journal.has_room_for_page() {
+                        stopped = Some(page_address);
+                        break 'pages;
+                    }
+                }
                 let old_page = match old {
                     Some(mapping) => Some(page_descriptor(
                         journal.roles(),
@@ -660,7 +732,10 @@ where
             }
             cursor = (boundary != u64::MAX).then_some(boundary);
         }
-        if stopped.is_some()
+        // The span is held before a batch that stops early, so the change
+        // can be undone, and before one that clears a large leaf, whose
+        // invalidation is one page for a whole slot of translations (I2).
+        if (stopped.is_some() || cleared != 0)
             && !self.span_held
             && let Some((start, byte_len)) = span
         {
@@ -675,7 +750,37 @@ where
         journal
             .publish()
             .map_err(X86AddressSpacePublishError::Journal)?;
+        super::large_leaf::report_cleared(cleared);
         Ok(stopped)
+    }
+
+    /// `span` widened to the slots of large leaves at its ends
+    /// ([`super::large_leaf::widen_span`]), read through a journal that
+    /// stages nothing.
+    fn widen_to_large_leaves(
+        &mut self,
+        span: Option<(u64, u64)>,
+    ) -> Result<Option<(u64, u64)>, X86AddressSpacePublishError<T::Error>> {
+        let Some(span) = span else {
+            return Ok(None);
+        };
+        let mut journal = OwnedPageTableJournal::<
+            _,
+            RANGE_CAPACITY,
+            ROLE_CAPACITY,
+            CANDIDATE_CAPACITY,
+            ENTRY_CAPACITY,
+            INVALIDATION_CAPACITY,
+        >::new(
+            self.target,
+            self.storage,
+            self.roles,
+            self.root_identity,
+            self.root.physical_limit(),
+            self.candidates,
+        )
+        .map_err(X86AddressSpacePublishError::FrameRole)?;
+        super::large_leaf::widen_span(self.root, &mut journal, span).map(Some)
     }
 
     /// How many of this root's candidates the pool holds at each level.

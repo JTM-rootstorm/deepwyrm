@@ -11,7 +11,9 @@
 //! [`AddressSpaceRootBindings::teardown_tables_step`]), and last the root
 //! (item 3, [`AddressSpaceRootBindings::teardown_empty_owned_settled`]).
 
-use super::super::super::super::{FrameAddress, HUGE, PageTableRoot, decode_intermediate};
+use super::super::super::super::{
+    FrameAddress, HUGE, PageTableRoot, decode_intermediate, decode_large_leaf,
+};
 use super::{AddressSpaceRootBindings, RootBinding, RootBindingError, RootStorage};
 use crate::arch::x86_64::mm::journal::{AtomicPageTableTarget, JournalWrite};
 use crate::memory::address_region::{
@@ -189,7 +191,10 @@ impl<const SPACES: usize, const CPUS: usize> AddressSpaceRootBindings<SPACES, CP
     /// entry of the PDPT and PD below it. A page table is freed without
     /// being read; a PD or PDPT is read, and freed once every entry is
     /// zero. Each freed table's entry in its parent is cleared. A large
-    /// leaf is refused. The step stops after `TEARDOWN_STEP_TABLES` frees,
+    /// leaf in a page directory is read and skipped: it owns no table, and
+    /// its frames are its object's, released with its lease (DW2 §18.2).
+    /// A PS entry anywhere else, or one that is no valid large user leaf,
+    /// is refused (I7). The step stops after `TEARDOWN_STEP_TABLES` frees,
     /// or once it has read `TEARDOWN_STEP_ENTRIES` entries and freed at
     /// least one table, so it always frees one when any remains, within
     /// `TEARDOWN_FIRST_FREE_ENTRIES` reads, and keeps nothing between
@@ -276,6 +281,13 @@ impl<const SPACES: usize, const CPUS: usize> AddressSpaceRootBindings<SPACES, CP
                 continue;
             }
             if entry & HUGE != 0 {
+                if level.table.level() == TableLevel::Pd && decode_large_leaf(entry, limit).is_ok()
+                {
+                    if let Some(level) = path[depth].as_mut() {
+                        level.next += 1;
+                    }
+                    continue;
+                }
                 return Err(RootBindingError::LargeLeaf);
             }
             let child_frame = decode_intermediate(entry, true, limit)

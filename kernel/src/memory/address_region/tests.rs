@@ -1981,3 +1981,6 @@ fn a_retiring_roots_mapping_is_removed_whole_in_one_transaction() {
     // Nothing was published to the page tables.
     assert_eq!(publisher.calls, publications);
 }
+
+#[path = "large_gap_tests.rs"]
+mod large_gap;

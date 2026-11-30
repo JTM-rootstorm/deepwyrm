@@ -28,6 +28,7 @@ impl<const RANGE_CAPACITY: usize, const ROLE_CAPACITY: usize>
             next_epoch: 1,
             version: 0,
             index_memory: None,
+            large: LargeCounts::ZERO,
         };
         manager.fill_boot_free_slots()?;
         Ok(manager)
@@ -123,6 +124,7 @@ impl<const RANGE_CAPACITY: usize, const ROLE_CAPACITY: usize>
             core::ptr::addr_of_mut!((*destination).next_epoch).write(1);
             core::ptr::addr_of_mut!((*destination).version).write(0);
             core::ptr::addr_of_mut!((*destination).index_memory).write(None);
+            core::ptr::addr_of_mut!((*destination).large).write(LargeCounts::ZERO);
             let manager = &mut *destination;
             let Self {
                 domain: _,
@@ -137,6 +139,7 @@ impl<const RANGE_CAPACITY: usize, const ROLE_CAPACITY: usize>
                 next_epoch: _,
                 version: _,
                 index_memory: _,
+                large: _,
             } = manager;
             manager
                 .fill_boot_free_slots()
@@ -800,6 +803,23 @@ impl<const RANGE_CAPACITY: usize, const ROLE_CAPACITY: usize>
         let generation = self
             .live_generation(slot)
             .expect("a replaced record was live");
+        self.store(slot, generation, Some(record));
+        self.version = self.version.wrapping_add(1);
+    }
+
+    /// Shortens the record of the live slot `slot` to the first `pages`
+    /// pages of its run: the same start and role (DW2 §18.1 decision 5, a
+    /// large run split). The start index is keyed by the start, so it stays.
+    pub(super) fn narrow_record(&mut self, slot: usize, pages: u64) {
+        let mut record = self.record_at(slot).expect("a narrowed record is live");
+        assert!(
+            pages != 0 && pages <= record.range.page_count(),
+            "a narrowed record keeps a prefix of its run"
+        );
+        record.range.end = record.range.start + pages * BASE_PAGE_SIZE;
+        let generation = self
+            .live_generation(slot)
+            .expect("a narrowed record was live");
         self.store(slot, generation, Some(record));
         self.version = self.version.wrapping_add(1);
     }

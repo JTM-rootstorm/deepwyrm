@@ -651,3 +651,6 @@ fn uncached_leaves_carry_pcd_and_pwt_and_are_never_executable() {
     let leaf = cached.entries[&(0x4000, page().index(0))];
     assert_eq!(leaf & (WRITE_THROUGH | CACHE_DISABLE), 0);
 }
+
+#[path = "large_leaf_tests.rs"]
+mod large_leaf;

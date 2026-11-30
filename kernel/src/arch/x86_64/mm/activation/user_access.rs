@@ -43,7 +43,8 @@ pub(crate) struct PageTableMutationSession<
     const RANGE_CAPACITY: usize,
     const ROLE_CAPACITY: usize,
 > {
-    session: LiveProcessAddressSpace<'borrow, 'root, RANGE_CAPACITY, ROLE_CAPACITY>,
+    /// The large serve (`large_serve.rs`) reaches the role manager here.
+    pub(super) session: LiveProcessAddressSpace<'borrow, 'root, RANGE_CAPACITY, ROLE_CAPACITY>,
 }
 
 impl<'borrow, 'root, const RANGE_CAPACITY: usize, const ROLE_CAPACITY: usize>
@@ -119,7 +120,11 @@ impl<'borrow, 'root, const RANGE_CAPACITY: usize, const ROLE_CAPACITY: usize>
     /// the touched one, in address order, at most the window's credit of
     /// them and of frames, clipped to the mapping, and spends what that
     /// took from the window's credit, recording where the commit ahead
-    /// ended. Pages already committed take nothing and are covered. A
+    /// ended. It stops at the next 2 MiB boundary when the slot there
+    /// qualifies for a 2 MiB serve (DW2 §18.1 decision 7,
+    /// [`super::large_serve::clip_ahead`]), so a stream's next slot is still
+    /// empty when its first touch comes. Pages already committed take
+    /// nothing and are covered. A
     /// refusal part way keeps what was taken, spends it, and ends the range
     /// at the first page not covered. The frames are the window's credit,
     /// already charged to the object's weight when it was admitted, so
@@ -137,7 +142,12 @@ impl<'borrow, 'root, const RANGE_CAPACITY: usize, const ROLE_CAPACITY: usize>
         let credit = self.session.windows.window(cpu)?.credit();
         let mapping_end = mapping.virtual_start().saturating_add(mapping.byte_len());
         let pages_after = mapping_end.saturating_sub(address.saturating_add(PAGE_SIZE)) / PAGE_SIZE;
-        let count = credit.min(pages_after);
+        let count = super::large_serve::clip_ahead(
+            &super::large_serve::MappingShape::of(mapping),
+            address,
+            credit.min(pages_after),
+            self.session.roles.has_large_block(),
+        );
         if count == 0 {
             return None;
         }
@@ -1546,6 +1556,25 @@ fn walk_user_leaf<
     let mut executable = true;
     for level in (1..=3).rev() {
         let entry = read_entry(current, page.index(level))?;
+        // A PS entry in a page directory (level 1) of the user half, in
+        // this root's own authenticated PD, is a large leaf (DW2 §18.2,
+        // I7): the leaf, with the permissions ANDed down the walk and the
+        // frame the run's base plus the page's offset in its 2 MiB slot.
+        // A PS entry in the PML4 or a PDPT stays refused.
+        if level == 1 && entry & PRESENT != 0 && entry & HUGE != 0 {
+            let frame = crate::arch::x86_64::mm::large_leaf_page_frame(entry, page, limit)
+                .map_err(|()| LiveUserAccessError::MissingOrInvalid)?;
+            // As for a 4 KiB leaf: every entry on the path must be user.
+            if !(user && entry & USER != 0) {
+                return Err(LiveUserAccessError::Permission);
+            }
+            return Ok(LiveUserWalk {
+                user: true,
+                writable: writable && entry & WRITABLE != 0,
+                executable: executable && entry & NO_EXECUTE == 0,
+                physical: frame.address(),
+            });
+        }
         if entry & PRESENT == 0 || entry & HUGE != 0 {
             return Err(LiveUserAccessError::MissingOrInvalid);
         }

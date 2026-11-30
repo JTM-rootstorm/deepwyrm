@@ -34,6 +34,24 @@ pub(crate) enum TouchedLeaf<'a> {
     /// This many page tables are missing, counted as `touch_table_cost`
     /// counts them: the journal publishes this leaf.
     MissingTables(usize),
+    /// The slot's page-directory entry is a large leaf, and it is exactly
+    /// the one this mapping's large run gets there (DW2 §18.2, checked by
+    /// `large_leaf::touched_large_leaf`): the touch is already served. A
+    /// second CPU's touch of a slot another CPU just served meets this.
+    Large {
+        /// The run's first frame, 2 MiB-aligned.
+        #[allow(
+            dead_code,
+            reason = "DW2 M10 step 2: read from step 3, by the large serve"
+        )]
+        frame: FrameAddress,
+        /// The entry as read, with the accessed and dirty bits the CPU set.
+        #[allow(
+            dead_code,
+            reason = "DW2 M10 step 2: read from step 3, by the large serve"
+        )]
+        entry: u64,
+    },
 }
 
 /// Where a touched leaf is, found by one walk and not yet written (DW2
@@ -238,6 +256,23 @@ where
                 })?;
             if entry == 0 {
                 return Ok(TouchedLeaf::MissingTables(3 - depth));
+            }
+            // A PS entry in a page directory of the user half is a large
+            // leaf (I7): checked as this mapping's, over the PDPT and PD
+            // this walk read and authenticated. Anywhere else a PS entry is
+            // refused by the decode below, as before.
+            if level == 1 && user && entry & super::super::HUGE != 0 {
+                return super::large_leaf::touched_large_leaf(
+                    self.roles,
+                    self.address_space,
+                    self.region,
+                    mapping,
+                    page,
+                    entry,
+                    limit,
+                    revisits,
+                    unauthenticated,
+                );
             }
             // Strict: an ancestor of a user leaf without the user bit, or
             // one with it above a supervisor leaf, fails here as it does in
