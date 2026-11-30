@@ -390,6 +390,7 @@ impl<const GROUPS: usize, const PROCESSES: usize, const THREADS: usize, const HA
         Ok(&mut self.process_mut(key)?.handles)
     }
 
+    #[cfg(test)]
     pub(crate) fn process_handle_count(&self, key: ProcessKey) -> Result<usize, TaskError> {
         Ok(self.process(key)?.handles.len())
     }
@@ -406,6 +407,7 @@ impl<const GROUPS: usize, const PROCESSES: usize, const THREADS: usize, const HA
             .is_ok_and(|thread| thread.state.state != DW_TASK_STATE_EXITED)
     }
 
+    #[cfg(test)]
     pub(crate) fn drain_exited_process_handles<const OBJECTS: usize>(
         &mut self,
         registry: &mut ObjectRegistry<OBJECTS>,
@@ -476,45 +478,13 @@ impl<const GROUPS: usize, const PROCESSES: usize, const THREADS: usize, const HA
         }
     }
 
+    #[cfg(test)]
     fn drain_process_handles<const OBJECTS: usize>(
         &mut self,
         registry: &mut ObjectRegistry<OBJECTS>,
         key: ProcessKey,
     ) -> Result<DrainResult<HANDLES>, TaskError> {
         Ok(self.process_mut(key)?.handles.drain(registry))
-    }
-
-    pub(crate) fn attach_root_region(
-        &mut self,
-        key: ProcessKey,
-        object: ObjectId,
-    ) -> Result<(), TaskError> {
-        let process = self.process_mut(key)?;
-        if process.state.state != DW_TASK_STATE_CREATED
-            || process.operations.phase != ProcessLifecycleState::AcceptingOperations
-            || process.root_region.is_some()
-            || process.root_region_reserved
-        {
-            return Err(TaskError::BadState);
-        }
-        process.root_region = Some(object);
-        Ok(())
-    }
-
-    pub(crate) fn rollback_root_region_attachment(
-        &mut self,
-        key: ProcessKey,
-        object: ObjectId,
-    ) -> Result<(), TaskError> {
-        let process = self.process_mut(key)?;
-        if process.state.state != DW_TASK_STATE_CREATED
-            || process.root_region != Some(object)
-            || process.root_region_reserved
-        {
-            return Err(TaskError::BadState);
-        }
-        process.root_region = None;
-        Ok(())
     }
 
     pub(crate) fn take_exited_root_region(
@@ -552,6 +522,7 @@ impl<const GROUPS: usize, const PROCESSES: usize, const THREADS: usize, const HA
         })
     }
 
+    #[cfg(test)]
     pub(crate) fn process_lifecycle(
         &self,
         key: ProcessKey,
@@ -965,6 +936,7 @@ impl<const GROUPS: usize, const PROCESSES: usize, const THREADS: usize, const HA
         Ok(())
     }
 
+    #[cfg(test)]
     pub(crate) fn thread_start_state(
         &self,
         key: ThreadKey,
@@ -1398,10 +1370,7 @@ impl<const GROUPS: usize, const PROCESSES: usize, const THREADS: usize, const HA
                 final_release,
                 parent,
             }),
-            Err(error) => Err(TaskFinalizationError {
-                error,
-                final_release,
-            }),
+            Err(error) => Err(TaskFinalizationError { error }),
         }
     }
 
@@ -1739,17 +1708,6 @@ impl<const GROUPS: usize, const PROCESSES: usize, const THREADS: usize, const HA
         Ok(self.threads[slot].as_mut().expect("validated thread slot"))
     }
 
-    fn process_has_live_threads(&self, key: ProcessKey) -> Result<bool, TaskError> {
-        let ids = self.process(key)?.threads;
-        for object in ids.into_iter().flatten() {
-            let thread = self.thread(ThreadKey(object))?;
-            if thread.state.state != DW_TASK_STATE_EXITED {
-                return Ok(true);
-            }
-        }
-        Ok(false)
-    }
-
     fn process_has_other_live_threads(
         &self,
         process: ProcessKey,
@@ -1950,6 +1908,7 @@ impl<const GROUPS: usize, const PROCESSES: usize, const THREADS: usize, const HA
     /// Retains the E factory's immediate-publication behavior for existing
     /// callers. F10 uses `prepare_process` directly to delay hierarchy
     /// publication until its all-or-nothing commit boundary.
+    #[cfg(test)]
     pub(crate) fn create_process<const OBJECTS: usize>(
         &mut self,
         registry: &mut ObjectRegistry<OBJECTS>,

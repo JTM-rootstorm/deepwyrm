@@ -2,9 +2,11 @@ use core::sync::atomic::{AtomicU64, Ordering};
 
 use crate::sync::SpinMutex;
 
+#[cfg(test)]
+use super::BlockToken;
 use super::scheduler::{SchedulerCpuId, SchedulerExecutionClaim};
 use super::{
-    BlockReservation, BlockReservationFailure, BlockToken, BlockWakeKey, BlockedOperationRegistry,
+    BlockReservation, BlockReservationFailure, BlockWakeKey, BlockedOperationRegistry,
     BlockedOperationsDrained, CooperativeScheduler, ExitPins, KernelStackId,
     ProcessQuiescenceProof, SchedulerError, TaskAuthority, ThreadContextId,
     ThreadExecutionResources, ThreadKey, ThreadStartState,
@@ -12,8 +14,6 @@ use super::{
 
 pub(crate) const E3_INITIAL_USER_RFLAGS: u64 = 0x202;
 
-#[cfg(all(target_os = "none", target_arch = "x86_64"))]
-use crate::memory::kernel_stack::E3_THREAD_STACK_COUNT;
 use crate::memory::kernel_stack::{KernelStackBounds, KernelStackLayoutError};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -23,9 +23,10 @@ pub(crate) enum ExecutionResourceError {
     Overlap,
     InvalidId,
     StaleId,
-    AlreadyAllocated,
     ContinuationUnavailable,
+    #[cfg(test)]
     ContinuationAlreadyInitialized,
+    #[cfg(test)]
     ContinuationOutsideStack,
 }
 
@@ -281,6 +282,7 @@ impl<const CAPACITY: usize> ThreadContextPool<CAPACITY> {
         entry.value.ok_or(ExecutionResourceError::StaleId)
     }
 
+    #[cfg(test)]
     pub(crate) fn store(
         &self,
         id: ThreadContextId,
@@ -484,6 +486,7 @@ impl<const THREADS: usize> Drop for RetiredExitPins<THREADS> {
 }
 
 #[must_use = "exception termination must reclaim current execution ownership after a divergent handoff"]
+#[cfg(test)]
 pub(crate) struct RetiredProcessException<const HANDLES: usize, const THREADS: usize> {
     pub(crate) drained: super::DrainResult<HANDLES>,
     pub(crate) pins: RetiredExitPins<THREADS>,
@@ -646,6 +649,7 @@ impl<const CAPACITY: usize> ExecutionDomain<CAPACITY> {
         Ok(())
     }
 
+    #[cfg(test)]
     pub(crate) fn schedule_next(&self) -> Result<super::ScheduleDecision, SchedulerError> {
         self.scheduler.schedule_next()
     }
@@ -658,6 +662,7 @@ impl<const CAPACITY: usize> ExecutionDomain<CAPACITY> {
     /// publish a waiter woken by the retired Thread's EXITED signal, but only
     /// when no replacement was selected. These are the only two legal reaper
     /// states.
+    #[cfg(test)]
     pub(crate) fn terminal_reaper_next(&self) -> Option<ThreadKey> {
         self.terminal_reaper_next_on(SchedulerCpuId::BOOTSTRAP)
     }
@@ -714,6 +719,7 @@ impl<const CAPACITY: usize> ExecutionDomain<CAPACITY> {
         Ok(decision)
     }
 
+    #[cfg(test)]
     pub(crate) fn runnable_start_generation(&self, thread: ThreadKey) -> Option<u64> {
         self.scheduler.runnable_start_generation(thread)
     }
@@ -789,6 +795,7 @@ impl<const CAPACITY: usize> ExecutionDomain<CAPACITY> {
         self.scheduler.carrier_ticket_is_schedulable(ticket)
     }
 
+    #[cfg(test)]
     pub(crate) fn carrier_accepts_runnable_target(&self, cpu: SchedulerCpuId) -> bool {
         self.scheduler.carrier_accepts_runnable_target(cpu)
     }
@@ -813,6 +820,7 @@ impl<const CAPACITY: usize> ExecutionDomain<CAPACITY> {
         self.scheduler.finish_idle_on(token, finished_at_ns)
     }
 
+    #[cfg(test)]
     pub(crate) fn yield_current(
         &self,
         thread: ThreadKey,
@@ -821,6 +829,7 @@ impl<const CAPACITY: usize> ExecutionDomain<CAPACITY> {
         Ok(decision)
     }
 
+    #[cfg(test)]
     pub(crate) fn yield_current_on(
         &self,
         cpu: SchedulerCpuId,
@@ -879,14 +888,7 @@ impl<const CAPACITY: usize> ExecutionDomain<CAPACITY> {
         Ok(decision)
     }
 
-    pub(crate) fn preemption_disable_on(&self, cpu: SchedulerCpuId) -> Result<(), SchedulerError> {
-        self.scheduler.preemption_disable_on(cpu)
-    }
-
-    pub(crate) fn preemption_enable_on(&self, cpu: SchedulerCpuId) -> Result<bool, SchedulerError> {
-        self.scheduler.preemption_enable_on(cpu)
-    }
-
+    #[cfg(test)]
     pub(crate) fn schedule_from_idle(
         &self,
         suspended: ThreadKey,
@@ -906,6 +908,7 @@ impl<const CAPACITY: usize> ExecutionDomain<CAPACITY> {
         Ok(decision)
     }
 
+    #[cfg(test)]
     pub(crate) fn prepare_block_current(
         &self,
         thread: ThreadKey,
@@ -921,6 +924,7 @@ impl<const CAPACITY: usize> ExecutionDomain<CAPACITY> {
         self.scheduler.prepare_block_current_on(cpu, thread)
     }
 
+    #[cfg(test)]
     pub(crate) fn cancel_block(
         &self,
         reservation: BlockReservation,
@@ -936,6 +940,7 @@ impl<const CAPACITY: usize> ExecutionDomain<CAPACITY> {
         self.scheduler.cancel_block_on(cpu, reservation)
     }
 
+    #[cfg(test)]
     pub(crate) fn commit_block(
         &self,
         reservation: BlockReservation,
@@ -944,6 +949,7 @@ impl<const CAPACITY: usize> ExecutionDomain<CAPACITY> {
         Ok(decision)
     }
 
+    #[cfg(test)]
     pub(crate) fn commit_block_on(
         &self,
         cpu: SchedulerCpuId,
@@ -980,6 +986,7 @@ impl<const CAPACITY: usize> ExecutionDomain<CAPACITY> {
         Ok(decision)
     }
 
+    #[cfg(test)]
     pub(crate) fn block_current(
         &self,
         thread: ThreadKey,
@@ -987,6 +994,7 @@ impl<const CAPACITY: usize> ExecutionDomain<CAPACITY> {
         self.scheduler.block_current(thread)
     }
 
+    #[cfg(test)]
     pub(crate) fn block_current_on(
         &self,
         cpu: SchedulerCpuId,
@@ -1130,6 +1138,7 @@ impl<const CAPACITY: usize> ExecutionDomain<CAPACITY> {
         self.blocked_operations.drained_after_quiesce(tasks, proof)
     }
 
+    #[cfg(test)]
     pub(crate) fn retire_exit_pins<const THREADS: usize>(
         &self,
         pins: ExitPins<THREADS>,
@@ -1153,39 +1162,6 @@ impl<const CAPACITY: usize> ExecutionDomain<CAPACITY> {
         );
         self.retire_exit_pins_inner(pins, None, SchedulerCpuId::BOOTSTRAP, &[], pre_retired)
             .0
-    }
-
-    pub(crate) fn retire_exit_pins_on<const THREADS: usize>(
-        &self,
-        cpu: SchedulerCpuId,
-        pins: ExitPins<THREADS>,
-    ) -> RetiredExitPins<THREADS> {
-        let mut pre_retired = [None; THREADS];
-        assert!(
-            !pins
-                .thread_keys()
-                .into_iter()
-                .flatten()
-                .any(|thread| self.scheduler.running_cpu(thread).is_some()),
-            "immediate terminal retirement contained a physical current Thread"
-        );
-        self.retire_exit_pins_inner(pins, None, cpu, &[], &mut pre_retired)
-            .0
-    }
-
-    /// Retires a terminal batch after architecture rendezvous has already
-    /// removed and abandoned the exact named remote continuations.
-    ///
-    /// `remote_stopped` is not a general scheduler bypass. The caller must
-    /// derive it from consumed exact-safe acknowledgement permits, and every
-    /// named Thread must belong to this terminal pin batch.
-    pub(crate) fn retire_exit_pins_after_remote_stops<const THREADS: usize>(
-        &self,
-        pins: ExitPins<THREADS>,
-        remote_stopped: &[Option<ThreadKey>],
-    ) -> RetiredExitPins<THREADS> {
-        let mut pre_retired = [None; THREADS];
-        self.retire_quiesced_exit_pins_after_remote_stops(pins, remote_stopped, &mut pre_retired)
     }
 
     pub(crate) fn retire_quiesced_exit_pins_after_remote_stops<const THREADS: usize>(
@@ -1222,6 +1198,7 @@ impl<const CAPACITY: usize> ExecutionDomain<CAPACITY> {
     /// Retires one terminal batch while preserving the named current Thread's
     /// stack and context until a divergent architecture handoff consumes the
     /// returned linear token.
+    #[cfg(test)]
     pub(crate) fn retire_exit_pins_defer_current<const THREADS: usize>(
         &self,
         pins: ExitPins<THREADS>,
@@ -1231,6 +1208,7 @@ impl<const CAPACITY: usize> ExecutionDomain<CAPACITY> {
         self.retire_quiesced_exit_pins_defer_current(pins, current, &mut pre_retired)
     }
 
+    #[cfg(test)]
     pub(crate) fn retire_quiesced_exit_pins_defer_current<const THREADS: usize>(
         &self,
         pins: ExitPins<THREADS>,
@@ -1254,6 +1232,7 @@ impl<const CAPACITY: usize> ExecutionDomain<CAPACITY> {
         retired
     }
 
+    #[cfg(test)]
     pub(crate) fn retire_exit_pins_defer_current_on<const THREADS: usize>(
         &self,
         cpu: SchedulerCpuId,
@@ -1264,6 +1243,7 @@ impl<const CAPACITY: usize> ExecutionDomain<CAPACITY> {
         self.retire_exit_pins_defer_current_on_inner(cpu, pins, current, &mut pre_retired)
     }
 
+    #[cfg(test)]
     fn retire_exit_pins_defer_current_on_inner<const THREADS: usize>(
         &self,
         cpu: SchedulerCpuId,
@@ -1294,6 +1274,7 @@ impl<const CAPACITY: usize> ExecutionDomain<CAPACITY> {
     /// Retires a terminal batch after acknowledged remote owners have already
     /// abandoned their continuations while preserving the physical caller for
     /// the final divergent handoff.
+    #[cfg(test)]
     pub(crate) fn retire_exit_pins_defer_current_after_remote_stops_on<const THREADS: usize>(
         &self,
         cpu: SchedulerCpuId,
@@ -1545,6 +1526,7 @@ impl<const CAPACITY: usize> ExecutionDomain<CAPACITY> {
         }
     }
 
+    #[cfg(test)]
     pub(crate) fn terminate_process_exception<
         const OBJECTS: usize,
         const GROUPS: usize,
@@ -1631,6 +1613,7 @@ impl<const CAPACITY: usize> ExecutionDomain<CAPACITY> {
         unsafe_code,
         reason = "the lifetime brand makes execution-owner stationarity mechanical while the caller supplies the active continuation identity"
     )]
+    #[cfg(test)]
     pub(crate) unsafe fn prepare_kernel_switch<
         'owner,
         const GROUPS: usize,
@@ -1643,29 +1626,6 @@ impl<const CAPACITY: usize> ExecutionDomain<CAPACITY> {
         decision: super::ScheduleDecision,
     ) -> Result<crate::arch::x86_64::context::KernelSwitchPlan<'owner>, ExecutionSwitchError> {
         unsafe { self.prepare_kernel_switch_inner(tasks, None, decision, false, None) }
-    }
-
-    /// CPU-owned counterpart of [`Self::prepare_kernel_switch`].
-    ///
-    /// The scheduler must still record `decision.previous` as the suspended
-    /// continuation on `cpu`; this closes cross-CPU decision substitution.
-    #[allow(
-        unsafe_code,
-        reason = "the caller proves the active CPU and continuation identity while the scheduler validates their exact ownership"
-    )]
-    pub(crate) unsafe fn prepare_kernel_switch_on<
-        'owner,
-        const GROUPS: usize,
-        const PROCESSES: usize,
-        const THREADS: usize,
-        const HANDLES: usize,
-    >(
-        &'owner self,
-        tasks: &super::TaskAuthority<GROUPS, PROCESSES, THREADS, HANDLES>,
-        cpu: SchedulerCpuId,
-        decision: super::ScheduleDecision,
-    ) -> Result<crate::arch::x86_64::context::KernelSwitchPlan<'owner>, ExecutionSwitchError> {
-        unsafe { self.prepare_kernel_switch_inner(tasks, Some(cpu), decision, false, None) }
     }
 
     /// Builds a blocking switch plan whose destination may be either a genuine
@@ -1683,6 +1643,10 @@ impl<const CAPACITY: usize> ExecutionDomain<CAPACITY> {
     #[allow(
         unsafe_code,
         reason = "F7 may select a never-run Runnable Thread and must construct its audited first-run frame on the exclusively owned destination kernel stack"
+    )]
+    #[allow(
+        dead_code,
+        reason = "reached in production only through NativeWaitControl::prepare_suspend, which the f13 compile-fail fixtures call"
     )]
     pub(crate) unsafe fn prepare_blocking_kernel_switch<
         'owner,
@@ -1784,6 +1748,7 @@ impl<const CAPACITY: usize> ExecutionDomain<CAPACITY> {
         unsafe_code,
         reason = "F7 idle suspension can logically wake the physically-active continuation before FIFO selects another destination Thread"
     )]
+    #[cfg(test)]
     pub(crate) unsafe fn prepare_idle_kernel_switch<
         'owner,
         const GROUPS: usize,
@@ -1796,25 +1761,6 @@ impl<const CAPACITY: usize> ExecutionDomain<CAPACITY> {
         decision: super::ScheduleDecision,
     ) -> Result<crate::arch::x86_64::context::KernelSwitchPlan<'owner>, ExecutionSwitchError> {
         unsafe { self.prepare_kernel_switch_inner(tasks, None, decision, true, None) }
-    }
-
-    #[allow(
-        unsafe_code,
-        reason = "the idle caller proves the active CPU and suspended continuation while the scheduler validates the exact carrier"
-    )]
-    pub(crate) unsafe fn prepare_idle_kernel_switch_on<
-        'owner,
-        const GROUPS: usize,
-        const PROCESSES: usize,
-        const THREADS: usize,
-        const HANDLES: usize,
-    >(
-        &'owner self,
-        tasks: &super::TaskAuthority<GROUPS, PROCESSES, THREADS, HANDLES>,
-        cpu: SchedulerCpuId,
-        decision: super::ScheduleDecision,
-    ) -> Result<crate::arch::x86_64::context::KernelSwitchPlan<'owner>, ExecutionSwitchError> {
-        unsafe { self.prepare_kernel_switch_inner(tasks, Some(cpu), decision, true, None) }
     }
 
     /// Idle-suspend counterpart of [`Self::prepare_blocking_kernel_switch`].
@@ -1830,6 +1776,7 @@ impl<const CAPACITY: usize> ExecutionDomain<CAPACITY> {
         unsafe_code,
         reason = "F7 idle suspension may switch from a physically active waiter to a fresh scheduler-selected Runnable Thread"
     )]
+    #[cfg(test)]
     pub(crate) unsafe fn prepare_idle_blocking_kernel_switch<
         'owner,
         const GROUPS: usize,
@@ -1996,14 +1943,6 @@ impl<const CAPACITY: usize> ExecutionDomain<CAPACITY> {
         self.contexts.load(id)
     }
 
-    pub(crate) fn store_context(
-        &self,
-        id: ThreadContextId,
-        context: SavedThreadContext,
-    ) -> Result<(), ExecutionResourceError> {
-        self.contexts.store(id, context)
-    }
-
     pub(crate) fn scheduler_state(&self, thread: ThreadKey) -> Option<super::SchedulerThreadState> {
         self.scheduler.state(thread)
     }
@@ -2093,16 +2032,6 @@ impl<const CAPACITY: usize> PreparedThreadStart<'_, CAPACITY> {
                 )
             });
         self.completed = true;
-    }
-}
-
-#[cfg(all(target_os = "none", target_arch = "x86_64"))]
-impl ExecutionDomain<E3_THREAD_STACK_COUNT> {
-    /// Binds the E3 allocator to the linker-owned supervisor stack carriers.
-    pub(crate) fn from_linked_x86_64_stacks() -> Result<Self, ExecutionResourceError> {
-        let bounds = crate::arch::x86_64::linked_thread_kernel_stack_layout()
-            .map_err(|_| ExecutionResourceError::InvalidLayout)?;
-        Self::new(bounds)
     }
 }
 

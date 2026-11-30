@@ -466,6 +466,7 @@ impl<const CAPACITY: usize> HandleTable<CAPACITY> {
         }
     }
 
+    #[cfg(test)]
     pub(crate) const fn len(&self) -> usize {
         self.live_count
     }
@@ -933,6 +934,7 @@ impl<const CAPACITY: usize> HandleTable<CAPACITY> {
         }
     }
 
+    #[cfg(test)]
     pub(crate) fn drain<const OBJECTS: usize>(
         &mut self,
         registry: &mut ObjectRegistry<OBJECTS>,
