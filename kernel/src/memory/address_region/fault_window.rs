@@ -158,18 +158,21 @@ impl<R: Copy> FaultWindow<R> {
     }
 
     /// The page of the last serve under T that opened or kept it.
+    #[cfg(test)]
     pub(crate) const fn base(&self) -> u64 {
         self.base
     }
 
     /// Its credit right after that open or top-up, or after the last
     /// commit ahead.
+    #[cfg(test)]
     pub(crate) const fn granted(&self) -> u64 {
         self.granted
     }
 
     /// The end of what was last committed ahead for it, while it is a
     /// stream (DW2 §15.6).
+    #[cfg(test)]
     pub(crate) const fn ahead_end(&self) -> Option<u64> {
         self.ahead_end
     }
@@ -225,6 +228,7 @@ pub(crate) struct WindowsClosed {
 
 impl WindowsClosed {
     /// The address space it was made for.
+    #[cfg(test)]
     pub(crate) const fn address_space(&self) -> AddressSpaceKey {
         self.address_space
     }
@@ -425,6 +429,7 @@ impl<R: Copy, const CPUS: usize> FaultWindows<R, CPUS> {
 
     /// Under T and P: closes CPU `cpu`'s window, returning its credit to
     /// the object's weight. `true` if it had one.
+    #[cfg(test)]
     pub(crate) fn close(&mut self, cpu: usize, charges: &mut impl WindowCharges) -> bool {
         self.slots
             .get_mut(cpu)
@@ -468,6 +473,7 @@ impl<R: Copy, const CPUS: usize> FaultWindows<R, CPUS> {
 
     /// The credit of every window whose object `counts` toward a group: the
     /// part of that group's kept usage no frame stands behind.
+    #[cfg(test)]
     pub(crate) fn credit_toward(&self, mut counts: impl FnMut(ObjectId) -> bool) -> u64 {
         self.windows()
             .filter(|window| counts(window.object))

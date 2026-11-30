@@ -190,13 +190,6 @@ impl<const RANGE_CAPACITY: usize, const ROLE_CAPACITY: usize>
         }
     }
 
-    pub(crate) fn cancel_staged_table(
-        &mut self,
-        staged: StagedTableCommit,
-    ) -> Result<(), GrantTransitionError<TableCandidateGrant>> {
-        self.cancel_table_candidate(staged.grant)
-    }
-
     pub(crate) fn validate_table_identity(
         &self,
         table: TableIdentity,

@@ -148,6 +148,10 @@ pub(super) enum RootUse {
     /// On-demand and zeroed eager roots, being freed or not: release steps.
     Release,
     /// Every root: the invariant check.
+    #[allow(
+        dead_code,
+        reason = "only the invariant check and host tests name it; making it cfg(test) means splitting the or-pattern in RootUse::accepts, left until the m10-large lane's index.rs changes are merged (DW2 §17, package D)"
+    )]
     Any,
 }
 
@@ -929,6 +933,7 @@ impl<const RANGE_CAPACITY: usize, const ROLE_CAPACITY: usize>
     /// The frames an on-demand backing holds: its root, nodes and committed
     /// pages, the weight its object is charged (DW2 M6 §8.4). An eager root
     /// is refused.
+    #[cfg(test)]
     pub(crate) fn on_demand_frames(&self, backing: BackingIdentity) -> Result<u64, FrameRoleError> {
         Ok(self.index_count(backing.0, RootUse::OnDemand)? + 1)
     }
@@ -1460,6 +1465,7 @@ impl<const RANGE_CAPACITY: usize, const ROLE_CAPACITY: usize>
 
     /// Every index node, committed page and eager run is reached from
     /// exactly one root's walk, and every eager root is whole.
+    #[cfg(test)]
     pub(super) fn check_indexes(&self) -> Result<(), FrameRoleError> {
         let mut linked = 0_u64;
         let mut reached = 0_u64;
@@ -1483,7 +1489,6 @@ impl<const RANGE_CAPACITY: usize, const ROLE_CAPACITY: usize>
                 | FrameRole::TableCandidate { .. }
                 | FrameRole::PageTable { .. }
                 | FrameRole::External(_)
-                | FrameRole::ExternalImmutableModule { .. }
                 | FrameRole::ExternalDeviceMmio
                 | FrameRole::RoleTableStorage => {}
             }

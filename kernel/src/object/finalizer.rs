@@ -1,8 +1,3 @@
-#![allow(
-    dead_code,
-    reason = "DW0-E2 finalizer routing precedes E5 close/teardown consumers"
-)]
-
 use deepwyrm_abi::{
     DW_OBJECT_TYPE_ADDRESS_REGION, DW_OBJECT_TYPE_CHANNEL, DW_OBJECT_TYPE_DEVICE_RESOURCE,
     DW_OBJECT_TYPE_EVENT, DW_OBJECT_TYPE_INTERRUPT, DW_OBJECT_TYPE_MEMORY_OBJECT,

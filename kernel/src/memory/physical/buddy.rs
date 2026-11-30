@@ -660,6 +660,7 @@ impl Buddy {
     ///
     /// `ranges` is the slice of initial ranges the buddy was seeded with:
     /// the same length as `bases` and the same contents.
+    #[cfg(test)]
     pub(super) unsafe fn overlaps_free(&self, ranges: &[PageRange], range: PageRange) -> bool {
         debug_assert_eq!(ranges.len(), self.bases.len());
         let first = ranges.partition_point(|initial| initial.end <= range.start);
@@ -705,6 +706,7 @@ impl Buddy {
     ///
     /// `ranges` is the slice of initial ranges the buddy was seeded with:
     /// the same length as `bases` and the same contents.
+    #[cfg(test)]
     pub(super) unsafe fn check(&self, ranges: &[PageRange]) -> Result<(), PhysicalMemoryError> {
         const VIOLATION: Result<(), PhysicalMemoryError> = Err(PhysicalMemoryError::InvalidFrame);
         let total = ranges.iter().map(|range| range.page_count()).sum::<u64>();

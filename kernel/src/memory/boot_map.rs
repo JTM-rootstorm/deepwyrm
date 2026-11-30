@@ -280,10 +280,6 @@ fn sanitize_records(
 /// stack backing rely on the locked `LOADER_DATA -> RESERVED` normalization and
 /// remain withheld for all of DW0-C. Reclaim requires a paired manifest/ABI
 /// revision with representable physical-allocation provenance.
-#[allow(
-    dead_code,
-    reason = "DW0-C architecture integration consumes this after its page-table handoff boundary is wired"
-)]
 pub(crate) fn collect_bootstrap_reservations(
     boot_info: &ValidatedBootInfo,
     boot_info_physical_start: u64,
@@ -378,6 +374,10 @@ pub(crate) fn collect_bootstrap_reservations(
 
 /// Initializes an allocation-free frame allocator from sanitized candidates
 /// after subtracting every collected reservation.
+#[allow(
+    dead_code,
+    reason = "production initializes the allocator in place; kept because FrameRoleManager::from_boot_map calls it and the compile-fail fixture raw_allocator_initializer.rs (physical_ownership_ui) names it"
+)]
 pub(super) fn initialize_frame_allocator<const RANGE_CAPACITY: usize>(
     map: &SanitizedBootMap,
     reservations: &[BootstrapReservation],
@@ -793,10 +793,6 @@ fn table_range(
     physical_range(physical_start, byte_len)
 }
 
-#[allow(
-    dead_code,
-    reason = "used by the deferred architecture-integrated reservation collector"
-)]
 fn push_boot_range(
     output: &mut [BootstrapReservation],
     used: &mut usize,
@@ -811,10 +807,6 @@ fn push_boot_range(
     )
 }
 
-#[allow(
-    dead_code,
-    reason = "used by the deferred architecture-integrated reservation collector"
-)]
 fn push_reservation(
     output: &mut [BootstrapReservation],
     used: &mut usize,

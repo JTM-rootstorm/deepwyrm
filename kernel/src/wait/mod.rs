@@ -4,6 +4,7 @@
 //! registrations temporarily own one `InternalRef` so closing a source handle
 //! cannot race typed finalization while a waiter remains published.
 
+#[cfg(test)]
 use core::sync::atomic::{AtomicU64, Ordering};
 
 use deepwyrm_abi::{
@@ -26,8 +27,11 @@ use crate::task::{
 };
 use crate::time::{TimerAuthority, TimerKey};
 
+/// Only the host-test cancel path checks a registration's domain.
+#[cfg(test)]
 static NEXT_WAIT_DOMAIN: AtomicU64 = AtomicU64::new(1);
 
+#[cfg(test)]
 fn mint_wait_domain() -> u64 {
     NEXT_WAIT_DOMAIN
         .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |domain| {
@@ -43,15 +47,9 @@ pub(crate) enum WaitError {
     InvalidSignals,
     AccessDenied,
     UnsupportedSource,
-    #[cfg_attr(
-        not(test),
-        allow(dead_code, reason = "constructed only by the host-test cancel path")
-    )]
+    #[cfg(test)]
     ForeignRegistration,
-    #[cfg_attr(
-        not(test),
-        allow(dead_code, reason = "constructed only by the host-test cancel path")
-    )]
+    #[cfg(test)]
     StaleRegistration,
     EventFinalizationMismatch,
     EventReference,
@@ -273,6 +271,7 @@ impl<const EVENTS: usize> EventAuthority<EVENTS> {
         };
         if event.signaled {
             return Ok(EventWaitOutcome::Ready {
+                #[cfg(test)]
                 observed: DW_SIGNAL_SIGNALED,
                 pin: target.into_internal(),
             });
@@ -429,18 +428,18 @@ struct WaitSlot {
     entry: Option<WaitEntry>,
 }
 
+/// A move-only ownership token; only the host-test cancel path reads its
+/// identity, so production carries none of it.
 #[must_use = "published wait registrations must be cancelled or completed by a wake"]
-#[cfg_attr(
-    not(test),
-    allow(
-        dead_code,
-        reason = "a registration is a move-only ownership token; only the host-test cancel path reads its identity"
-    )
-)]
 pub(crate) struct WaitRegistration {
+    _private: (),
+    #[cfg(test)]
     domain: u64,
+    #[cfg(test)]
     slot: u16,
+    #[cfg(test)]
     generation: u32,
+    #[cfg(test)]
     identity: WaitEntryIdentity,
 }
 
@@ -595,6 +594,7 @@ pub(crate) fn complete_irq_signal_wakes<const WAITERS: usize, const EXECUTION: u
 }
 
 pub(crate) struct WaitRegistry<const CAPACITY: usize> {
+    #[cfg(test)]
     domain: u64,
     slots: IrqSpinMutex<[WaitSlot; CAPACITY]>,
 }
@@ -602,6 +602,7 @@ pub(crate) struct WaitRegistry<const CAPACITY: usize> {
 impl<const CAPACITY: usize> WaitRegistry<CAPACITY> {
     pub(crate) fn new() -> Self {
         Self {
+            #[cfg(test)]
             domain: mint_wait_domain(),
             slots: IrqSpinMutex::new(core::array::from_fn(|_| WaitSlot {
                 generation: 0,
@@ -677,10 +678,18 @@ impl<const CAPACITY: usize> WaitRegistry<CAPACITY> {
             item_index,
             pin,
         });
+        // Only the host-test cancel path reads the registration's identity.
+        #[cfg(not(test))]
+        let _ = slot_index;
         Ok(WaitRegistration {
+            _private: (),
+            #[cfg(test)]
             domain: self.domain,
+            #[cfg(test)]
             slot: slot_index,
+            #[cfg(test)]
             generation,
+            #[cfg(test)]
             identity,
         })
     }
@@ -870,7 +879,7 @@ impl<const CAPACITY: usize> WaitRegistrationSink for WaitRegistry<CAPACITY> {
 #[must_use = "ready Event pins and registrations must be released by the blocking operation owner"]
 pub(crate) enum EventWaitOutcome {
     Ready {
-        #[cfg_attr(not(test), allow(dead_code, reason = "read only by host tests"))]
+        #[cfg(test)]
         observed: DwSignals,
         pin: InternalRef,
     },

@@ -8,18 +8,14 @@ mod model_tests;
 
 #[cfg(test)]
 pub(crate) use table::BasicHandleInfo;
-#[allow(
-    unused_imports,
-    reason = "DW0-D4/D5 consume core table types while process ownership arrives in DW0-E"
-)]
 pub(crate) use table::{
-    AcceptedObjectTypes, DrainResult, DrainWindow, HANDLE_TRANSFER_LIMIT, HandleBatchReservation,
-    HandleMovePrepareError, HandleMoveRequest, HandlePairPublishError, HandlePairReservation,
-    HandleReferencePublishError, HandleReservationError, HandleReservationSpec, HandleTable,
-    HandleTableError, HandleTransferBatch, HandleTransferPublishError, HandleTransferReservation,
-    InstallError, PreparedHandleMove, PreparedHandleMoveRollback, PublishedHandleInfo,
-    ResolvedHandle, TypedHandlePairReservation,
+    AcceptedObjectTypes, DrainWindow, HANDLE_TRANSFER_LIMIT, HandleMovePrepareError,
+    HandleMoveRequest, HandlePairReservation, HandleReservationSpec, HandleTable, HandleTableError,
+    HandleTransferBatch, HandleTransferReservation, PreparedHandleMove, ResolvedHandle,
+    TypedHandlePairReservation,
 };
+#[cfg(test)]
+pub(crate) use table::{DrainResult, HandleReservationError};
 
 #[cfg(test)]
 pub(crate) fn resolve_test_internal_owner<const OBJECTS: usize>(

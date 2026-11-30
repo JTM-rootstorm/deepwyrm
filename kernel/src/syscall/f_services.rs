@@ -916,7 +916,6 @@ impl<OUTPUT, AtomicPin, const OBJECTS: usize, const ATOMIC_WAITERS: usize, const
         tasks: &mut TaskAuthority<GROUPS, PROCESSES, THREADS, HANDLES>,
         execution: &ExecutionDomain<EXECUTION>,
         cpu: crate::cpu::CpuIndex,
-        process: ProcessKey,
         thread: ThreadKey,
         wait_deadlines: Option<&mut dyn WaitDeadlineAuthority>,
     ) -> (NativeSyscallResult, Option<AtomicPin>) {
@@ -930,7 +929,6 @@ impl<OUTPUT, AtomicPin, const OBJECTS: usize, const ATOMIC_WAITERS: usize, const
             &mut self.atomic_operations,
             wait_deadlines,
             cpu,
-            process,
             thread,
         ) {
             Ok(AtomicWaitBegin::Mismatch(pin)) => (

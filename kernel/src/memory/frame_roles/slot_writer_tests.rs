@@ -77,7 +77,7 @@ impl Rng {
 }
 
 /// Roles of every kind; `KINDS` of them, the first `DYNAMIC` dynamic.
-const KINDS: u64 = 18;
+const KINDS: u64 = 17;
 const DYNAMIC: u64 = 14;
 /// Bays for external runs, outside the allocator, each wide enough for the
 /// longest run a slot stores.
@@ -243,9 +243,6 @@ impl Driver {
             15 => FrameRole::External(ExternalFrameRole::KernelImage {
                 segment: KernelImageSegment::ReadOnlyData,
             }),
-            16 => FrameRole::ExternalImmutableModule {
-                module_index: self.rng.next() as u32,
-            },
             _ => FrameRole::ExternalDeviceMmio,
         }
     }
@@ -362,7 +359,6 @@ impl Driver {
             | FrameRole::TableCandidate { .. }
             | FrameRole::PageTable { .. }
             | FrameRole::External(_)
-            | FrameRole::ExternalImmutableModule { .. }
             | FrameRole::ExternalDeviceMmio
             | FrameRole::RoleTableStorage
             | FrameRole::IndexRoot(_)
@@ -388,7 +384,6 @@ impl Driver {
                 | FrameRole::TableCandidate { .. }
                 | FrameRole::PageTable { .. }
                 | FrameRole::External(_)
-                | FrameRole::ExternalImmutableModule { .. }
                 | FrameRole::ExternalDeviceMmio
                 | FrameRole::RoleTableStorage
                 | FrameRole::IndexRoot(_)

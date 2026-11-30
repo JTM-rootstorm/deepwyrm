@@ -4,14 +4,6 @@
 //! injected implementation pins the mapping, preflights every page, and then
 //! supplies an infallible exact-copy primitive for recoverable address faults.
 
-#![cfg_attr(
-    not(test),
-    allow(
-        dead_code,
-        reason = "DW0-C foundation is consumed by the pending address-space adapter"
-    )
-)]
-
 use super::user_range::{UserAccess, UserPageChunk, UserRange};
 
 /// Acquires a stable view of a user range for preflight and exact copy.
@@ -438,14 +430,6 @@ mod pin_tracker {
         token: Option<UserRangePinToken>,
     }
 
-    impl<const CAPACITY: usize> UserRangePin<'_, CAPACITY> {
-        pub(crate) fn into_owned(mut self) -> UserRangePinToken {
-            self.token
-                .take()
-                .expect("borrowed user pin retains its owned token")
-        }
-    }
-
     impl<const CAPACITY: usize> Drop for UserRangePin<'_, CAPACITY> {
         fn drop(&mut self) {
             let Some(token) = self.token.take() else {
@@ -792,6 +776,7 @@ pub(crate) struct DeferredOwnedOutput;
 
 impl DeferredUserOutput {
     /// One output range, or `None` if its early preflight failed.
+    #[cfg(test)]
     pub(crate) const fn new(expected: Option<UserRange>) -> Self {
         Self::batch(match expected {
             Some(range) => Some([Some(range), None, None]),
@@ -808,6 +793,7 @@ impl DeferredUserOutput {
     }
 
     /// The bytes the adapter committed to its only output, if it committed.
+    #[cfg(test)]
     pub(crate) fn written(&self) -> Option<&[u8]> {
         self.written_at(0)
     }
@@ -1310,15 +1296,15 @@ mod tests {
     }
 
     #[test]
-    fn empty_ignored_range_never_touches_backend() {
+    fn empty_null_range_never_touches_backend() {
         let space = UserAddressSpace::x86_64_four_level(PAGE_SIZE).unwrap();
         let empty = UserRange::new(
             space,
-            u64::MAX,
+            0,
             0,
             8,
             UserAccess::READ_WRITE,
-            EmptyAddressRule::Ignored,
+            EmptyAddressRule::NullOrUser,
         )
         .unwrap();
         let mut backend = FakeAccess::new(*b"abcdefghijklmnop");
@@ -1354,23 +1340,6 @@ mod tests {
             Ok((range.start(), range.end_exclusive()))
         );
         first.release_owned(scope(1), replacement).unwrap();
-    }
-
-    #[test]
-    fn borrowed_pin_can_detach_into_owned_token_without_unpinning() {
-        let tracker = UserPinTracker::<1>::new();
-        let range = range_at(PAGE_SIZE * 7, 32, UserAccess::READ);
-        let borrowed = tracker.pin(scope(1), range).unwrap();
-        let token = borrowed.into_owned();
-        assert!(matches!(
-            tracker.begin_mutation(CPU, scope(1), PAGE_SIZE * 7, PAGE_SIZE),
-            Err(UserPinError::Conflict)
-        ));
-        tracker.release_owned(scope(1), token).unwrap();
-        let permit = tracker
-            .begin_mutation(CPU, scope(1), PAGE_SIZE * 7, PAGE_SIZE)
-            .unwrap();
-        drop(permit);
     }
 
     #[test]

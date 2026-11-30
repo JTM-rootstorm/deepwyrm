@@ -831,10 +831,9 @@ fn wait_status(error: WaitError) -> DwStatus {
         WaitError::AccessDenied => DW_STATUS_ACCESS_DENIED,
         WaitError::UnsupportedSource => DW_STATUS_NOT_SUPPORTED,
         WaitError::InvalidObject => DW_STATUS_WRONG_OBJECT_TYPE,
-        WaitError::ForeignRegistration
-        | WaitError::StaleRegistration
-        | WaitError::EventFinalizationMismatch
-        | WaitError::EventReference => DW_STATUS_BAD_STATE,
+        #[cfg(test)]
+        WaitError::ForeignRegistration | WaitError::StaleRegistration => DW_STATUS_BAD_STATE,
+        WaitError::EventFinalizationMismatch | WaitError::EventReference => DW_STATUS_BAD_STATE,
     }
 }
 

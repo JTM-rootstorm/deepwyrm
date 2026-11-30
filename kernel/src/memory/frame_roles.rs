@@ -5,11 +5,6 @@
 //! one generation-stamped, non-copy grant and one nonoverlapping registry
 //! record. Raw physical addresses are metadata, never ownership authority.
 
-#![allow(
-    dead_code,
-    reason = "DW0-C establishes typed frame ownership before the architecture publisher consumes it"
-)]
-
 #[cfg(all(target_os = "none", target_arch = "x86_64"))]
 use core::mem::MaybeUninit;
 use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -58,7 +53,6 @@ mod test_support;
 #[cfg(test)]
 pub(crate) use test_support::{
     synthetic_allocator_backing, synthetic_device_mmio_backing, synthetic_frame_role_manager,
-    synthetic_immutable_module_backing,
 };
 
 static NEXT_MANAGER_DOMAIN: AtomicU64 = AtomicU64::new(1);
@@ -75,11 +69,9 @@ pub(crate) enum FrameRoleError {
     WrongRole,
     Overlap,
     ExternalAllocatorOverlap,
-    DynamicOutsideAllocator,
     InvalidTableOwner,
     InvalidTableParent,
     DuplicateTableRoot,
-    ReadOnlyBacking,
     /// The caller could not initialize a page of a new backing.
     InitializationFailed,
     /// The page lies in an on-demand backing but has no frame yet (DW2 M6
@@ -233,9 +225,6 @@ impl TableIdentity {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum ObjectBackingKind {
     AllocatorOwned,
-    ImmutableModule {
-        module_index: u32,
-    },
     /// One admitted PCI memory BAR: device registers outside the allocator,
     /// never RAM, mapped uncached and never executable.
     DeviceMmio,
@@ -275,6 +264,7 @@ pub(crate) enum ExternalFrameRole {
     KernelImage { segment: KernelImageSegment },
 }
 
+#[cfg(test)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum FrameRoleKind {
     /// A fresh run whose contents are whatever its last owner left: freed
@@ -295,9 +285,6 @@ pub(crate) enum FrameRoleKind {
         level: TableLevel,
     },
     External(ExternalFrameRole),
-    ExternalImmutableModule {
-        module_index: u32,
-    },
     ExternalDeviceMmio,
     /// The run holding the grown role table itself (DW2 M2 §5.3).
     RoleTableStorage,
@@ -337,9 +324,6 @@ enum FrameRole {
         parent: Option<FrameRoleIdentity>,
     },
     External(ExternalFrameRole),
-    ExternalImmutableModule {
-        module_index: u32,
-    },
     ExternalDeviceMmio,
     RoleTableStorage,
     /// The root node of an indexed backing: the backing's identity.
@@ -353,12 +337,10 @@ enum FrameRole {
 
 impl FrameRole {
     const fn is_dynamic(self) -> bool {
-        !matches!(
-            self,
-            Self::External(_) | Self::ExternalImmutableModule { .. } | Self::ExternalDeviceMmio
-        )
+        !matches!(self, Self::External(_) | Self::ExternalDeviceMmio)
     }
 
+    #[cfg(test)]
     const fn kind(self) -> FrameRoleKind {
         match self {
             Self::AllocatedUninitialized => FrameRoleKind::AllocatedUninitialized,
@@ -375,9 +357,6 @@ impl FrameRole {
                 parent: _,
             } => FrameRoleKind::PageTable { owner, level },
             Self::External(role) => FrameRoleKind::External(role),
-            Self::ExternalImmutableModule { module_index } => {
-                FrameRoleKind::ExternalImmutableModule { module_index }
-            }
             Self::ExternalDeviceMmio => FrameRoleKind::ExternalDeviceMmio,
             Self::RoleTableStorage => FrameRoleKind::RoleTableStorage,
             Self::IndexRoot(link) => match link.state {
@@ -455,9 +434,6 @@ enum StoredRole {
         level: TableLevel,
     },
     External(ExternalFrameRole),
-    ExternalImmutableModule {
-        module_index: u32,
-    },
     ExternalDeviceMmio,
     RoleTableStorage,
     IndexRoot(IndexRootLink),
@@ -513,7 +489,6 @@ enum HeadKind {
     ObjectBacking,
     BackingAllocated,
     DeviceMmio,
-    ImmutableModule,
     IndexRoot,
     /// Every other role, and a free slot.
     Other,
@@ -534,8 +509,6 @@ enum ChainSource {
     Allocated(ChainLink),
     /// `ObjectBacking`.
     Backing(ChainLink),
-    /// `ExternalImmutableModule`.
-    Module,
     /// `ExternalDeviceMmio`.
     Device,
 }
@@ -582,6 +555,7 @@ pub(crate) struct TransitionTableRoleSet<const CAPACITY: usize> {
 }
 
 impl<const CAPACITY: usize> TransitionTableRoleSet<CAPACITY> {
+    #[cfg(test)]
     pub(crate) const fn len(&self) -> usize {
         self.count
     }
@@ -671,6 +645,7 @@ impl ArchitectureBootstrapGrant {
         self.range.end - self.range.start
     }
 
+    #[cfg(test)]
     pub(crate) const fn kind(&self) -> ArchitectureBootstrapKind {
         self.kind
     }
@@ -749,10 +724,6 @@ impl BackingAllocation {
     /// index is being built.
     pub(crate) const fn pages(&self) -> u64 {
         self.pages
-    }
-
-    pub(crate) const fn byte_len(&self) -> u64 {
-        self.pages * BASE_PAGE_SIZE
     }
 
     /// The runs held: linked, and in the remainder.
@@ -850,11 +821,6 @@ impl BackingCursor {
         }
     }
 
-    /// The backing this cursor walks.
-    pub(crate) const fn backing(&self) -> BackingIdentity {
-        BackingIdentity(self.head)
-    }
-
     /// This cursor if it walks `backing`, else a new one at its head.
     pub(crate) fn for_backing(cursor: Option<Self>, backing: BackingIdentity) -> Self {
         cursor
@@ -908,10 +874,6 @@ impl TableCandidateGrant {
 }
 
 impl StagedTableCommit {
-    pub(crate) const fn candidate(&self) -> &TableCandidateGrant {
-        &self.grant
-    }
-
     pub(crate) fn into_candidate(self) -> TableCandidateGrant {
         self.grant
     }

@@ -47,7 +47,10 @@ pub(crate) enum HandleReservationError {
 pub(crate) enum AcceptedObjectTypes<'a> {
     Any,
     One(DwObjectType),
-    #[cfg_attr(not(test), allow(dead_code, reason = "constructed only by host tests"))]
+    #[allow(
+        dead_code,
+        reason = "constructed only by host tests; it is the variant that uses the enum's lifetime, so it cannot be cfg(test) without changing the type every caller names"
+    )]
     Set(&'a [DwObjectType]),
 }
 impl AcceptedObjectTypes<'_> {
@@ -145,21 +148,17 @@ impl InstallError {
 }
 
 #[must_use = "drained final-release tokens require subsystem cleanup"]
-#[cfg_attr(
-    not(test),
-    allow(dead_code, reason = "the releases are read back only by host tests")
-)]
+#[cfg(test)]
 pub(crate) struct DrainResult<const CAPACITY: usize> {
     final_releases: [Option<FinalRelease>; CAPACITY],
     final_release_count: usize,
 }
+#[cfg(test)]
 impl<const CAPACITY: usize> DrainResult<CAPACITY> {
-    #[cfg(test)]
     pub(crate) const fn final_release_count(&self) -> usize {
         self.final_release_count
     }
 
-    #[cfg(test)]
     pub(crate) fn into_final_releases(self) -> [Option<FinalRelease>; CAPACITY] {
         self.final_releases
     }
@@ -301,13 +300,7 @@ pub(crate) struct PreparedHandleMoveRollback {
 #[derive(Debug)]
 pub(crate) struct HandleTransferPublishError {
     error: HandleReservationError,
-    #[cfg_attr(
-        not(test),
-        allow(
-            dead_code,
-            reason = "production callers read only error(); the carried ownership is recovered only by host tests"
-        )
-    )]
+    #[cfg(test)]
     token: HandleTransferToken,
 }
 
@@ -343,13 +336,7 @@ impl HandleReferencePublishError {
 #[derive(Debug)]
 pub(crate) struct HandlePairPublishError {
     error: HandleReservationError,
-    #[cfg_attr(
-        not(test),
-        allow(
-            dead_code,
-            reason = "production callers read only error(); the carried ownership is recovered only by host tests"
-        )
-    )]
+    #[cfg(test)]
     references: [HandleRef; 2],
 }
 
@@ -689,6 +676,7 @@ impl<const CAPACITY: usize> HandleTable<CAPACITY> {
         if reservation.domain != self.domain {
             return Err(HandlePairPublishError {
                 error: HandleReservationError::ForeignTable,
+                #[cfg(test)]
                 references,
             });
         }
@@ -698,12 +686,17 @@ impl<const CAPACITY: usize> HandleTable<CAPACITY> {
         {
             return Err(HandlePairPublishError {
                 error: HandleReservationError::Conflict,
+                #[cfg(test)]
                 references,
             });
         }
         for owned in [reservation.first, reservation.second] {
             if let Err(error) = self.validate_reservation(owned, SlotReservationKind::Destination) {
-                return Err(HandlePairPublishError { error, references });
+                return Err(HandlePairPublishError {
+                    error,
+                    #[cfg(test)]
+                    references,
+                });
             }
         }
         let handles = [reservation.first.handle, reservation.second.handle];
@@ -1621,13 +1614,18 @@ impl HandleTransferReservation {
         if self.domain != table.domain {
             return Err(HandleTransferPublishError {
                 error: HandleReservationError::ForeignTable,
+                #[cfg(test)]
                 token,
             });
         }
         if let Err(error) =
             table.validate_reservation(self.reservation, SlotReservationKind::Destination)
         {
-            return Err(HandleTransferPublishError { error, token });
+            return Err(HandleTransferPublishError {
+                error,
+                #[cfg(test)]
+                token,
+            });
         }
         let info = PublishedHandleInfo {
             handle: self.reservation.handle,
@@ -1685,6 +1683,7 @@ impl TypedHandlePairReservation {
         if self.domain != table.domain {
             return Err(HandlePairPublishError {
                 error: HandleReservationError::ForeignTable,
+                #[cfg(test)]
                 references,
             });
         }
@@ -1692,13 +1691,18 @@ impl TypedHandlePairReservation {
             if reference.object_type() != self.specs[index].object_type {
                 return Err(HandlePairPublishError {
                     error: HandleReservationError::Conflict,
+                    #[cfg(test)]
                     references,
                 });
             }
             if let Err(error) = table
                 .validate_reservation(self.reservations[index], SlotReservationKind::Destination)
             {
-                return Err(HandlePairPublishError { error, references });
+                return Err(HandlePairPublishError {
+                    error,
+                    #[cfg(test)]
+                    references,
+                });
             }
         }
         let handles = [self.reservations[0].handle, self.reservations[1].handle];

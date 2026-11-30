@@ -6,11 +6,6 @@
 //! [`CoherentAddressSpacePublisher`] so the successful return also proves the
 //! old resident-CPU snapshot acknowledged the published mutation generation.
 
-#![allow(
-    dead_code,
-    reason = "DW0-C/D4 expose the atomic region model ahead of later process/syscall production consumers"
-)]
-
 use super::object::{
     CapturedMappingAuthority, LeaseRequest, MapAuthorization, MapAuthorizationCreateError,
     MappingFinalReleases, MappingLease, MemoryObjectAuthority, MemoryObjectError, MemoryObjectKey,
@@ -32,33 +27,41 @@ mod region;
 mod fault_window;
 
 #[cfg(deepwyrm_integrated)]
-#[allow(
-    unused_imports,
-    reason = "the live runtime opens, spends and closes windows; host builds use the table through the adapter and tests"
+#[cfg_attr(
+    not(deepwyrm_production_product),
+    allow(
+        unused_imports,
+        reason = "the live runtime, compiled only into the production product, is the user of these paths"
+    )
 )]
 pub(crate) use fault_window::{
-    FAULT_WINDOW_FRAMES, FaultWindow, FaultWindows, StreamChanges, WindowCharges, WindowOpened,
-    WindowOpening, WindowsClosed, usage_without_credit,
+    FaultWindow, FaultWindows, StreamChanges, WindowCharges, WindowOpened, WindowOpening,
+    WindowsClosed, usage_without_credit,
 };
 #[cfg(all(deepwyrm_integrated, test))]
 pub(crate) use fault_window::{test_mapping, test_windows_closed};
 
-#[allow(
-    unused_imports,
-    reason = "H3 exposes the canonical kernel CPU identity through the address-space coherency seam"
-)]
+#[cfg(test)]
 pub(crate) use crate::cpu::CpuIndex;
 #[allow(
     unused_imports,
-    reason = "H3 exposes the target-independent residency/shootdown seam ahead of live x86 IPI convergence"
+    reason = "no build uses this path; kept because the compile-fail fixture d1_nothing_published_forged.rs (f11_ipc_ui) names memory::address_region::NothingPublished"
+)]
+pub(crate) use coherency::NothingPublished;
+#[cfg_attr(
+    not(deepwyrm_production_product),
+    allow(
+        unused_imports,
+        reason = "the live runtime, compiled only into the production product, is the user of these paths"
+    )
 )]
 pub(crate) use coherency::{
     AddressSpaceCoherency, AddressSpaceCoherencyError, CoherentAddressSpacePublisher,
-    CoherentPublishError, CpuSet, InvalidationScope, LeavePublication, MappingMutation,
-    MutationTransaction, NothingPublished, PendingShootdown, PublishedShootdown, ReclaimPermit,
-    Residency, ResidencyWitness, ShootdownAcknowledgement, ShootdownBarrier, ShootdownDriver,
-    ShootdownOutcome, ShootdownRequest,
+    CoherentPublishError, PendingShootdown, PublishedShootdown, ReclaimPermit, Residency,
+    ResidencyWitness, ShootdownDriver, ShootdownOutcome, ShootdownRequest,
 };
+#[cfg(test)]
+pub(crate) use coherency::{InvalidationScope, MappingMutation, ShootdownAcknowledgement};
 
 const USER_CANONICAL_END: u64 = 0x0000_8000_0000_0000;
 const EMPTY_LEASE: MappingLease = MappingLease::EMPTY;
@@ -84,10 +87,12 @@ impl AtomicWaitKey {
         }
     }
 
+    #[cfg(test)]
     pub(crate) const fn object(self) -> ObjectId {
         self.object
     }
 
+    #[cfg(test)]
     pub(crate) const fn object_offset(self) -> u64 {
         self.object_offset
     }
@@ -178,6 +183,7 @@ impl<E> AddressSpaceTransactionFailure<E> {
         &self.error
     }
 
+    #[cfg(test)]
     pub(crate) fn into_final_releases(self) -> MappingFinalReleases {
         self.final_releases
     }
@@ -249,10 +255,6 @@ impl Mapping {
         self.region
     }
 
-    #[allow(
-        dead_code,
-        reason = "the architecture publisher consumes virtual starts when it materializes page-table entries"
-    )]
     pub(crate) const fn virtual_start(&self) -> u64 {
         self.virtual_start
     }
@@ -261,10 +263,6 @@ impl Mapping {
         self.byte_len
     }
 
-    #[allow(
-        dead_code,
-        reason = "the architecture publisher consumes allocator-owned backing metadata when it materializes page-table entries"
-    )]
     pub(crate) const fn backing(&self) -> MemoryObjectRange {
         self.backing
     }
@@ -280,7 +278,7 @@ impl Mapping {
 
     #[allow(
         dead_code,
-        reason = "the architecture publisher uses the opaque lease for publication and invalidation provenance"
+        reason = "only host tests read it; kept because the compile-fail fixture sibling_lease.rs (memory_authority_ui) asserts it is private to the memory facade"
     )]
     pub(super) const fn lease(&self) -> MappingLease {
         self.lease
@@ -595,10 +593,6 @@ const fn protection_error(error: MemoryObjectError) -> AddressRegionError {
 #[path = "address_region/object_adapter.rs"]
 mod object_adapter;
 #[cfg(deepwyrm_integrated)]
-#[allow(
-    unused_imports,
-    reason = "DW0-E2 exports the typed AddressRegion adapter ahead of E5 syscall consumers"
-)]
 pub(crate) use object_adapter::{
     AddressRegionObjectAuthority, AddressRegionObjectError, AddressRegionObjectKey,
     AddressRegionPayloadBinding, AddressRegionPayloadCleanup, PreparedRootRegion,

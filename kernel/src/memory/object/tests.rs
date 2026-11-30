@@ -424,11 +424,11 @@ fn typed_backing_identity_is_retained_and_failed_creation_returns_the_grant() {
 }
 
 #[test]
-fn immutable_module_grant_rejects_role_confusion_and_writable_ceiling() {
+fn a_grant_rejects_role_confusion() {
     let mut registry = ObjectRegistry::<2>::new();
     let creation = registry.create(DW_OBJECT_TYPE_MEMORY_OBJECT).unwrap();
     let mut authority = MemoryObjectAuthority::<2, 2>::new();
-    let backing = crate::memory::frame_roles::synthetic_immutable_module_backing(0x30_000, 1, 9);
+    let backing = crate::memory::frame_roles::synthetic_device_mmio_backing(0x30_000, 1);
     let error = authority
         .grant_backing(
             &creation,
@@ -439,31 +439,7 @@ fn immutable_module_grant_rejects_role_confusion_and_writable_ceiling() {
         )
         .unwrap_err();
     assert_eq!(error.error(), MemoryObjectError::BackingKind);
-
-    let error = authority
-        .grant_backing(
-            &creation,
-            error.into_backing(),
-            PAGE_SIZE,
-            MemoryObjectKind::ImmutableBootModule,
-            MemoryProtection::READ_WRITE,
-        )
-        .unwrap_err();
-    assert_eq!(error.error(), MemoryObjectError::ProtectionCeiling);
-
-    let key = authority
-        .grant_backing(
-            &creation,
-            error.into_backing(),
-            PAGE_SIZE,
-            MemoryObjectKind::ImmutableBootModule,
-            MemoryProtection::READ,
-        )
-        .unwrap();
-    assert_eq!(
-        authority.object_info(key).unwrap().kind(),
-        MemoryObjectKind::ImmutableBootModule
-    );
+    let _backing = error.into_backing();
 }
 
 #[test]
@@ -1115,30 +1091,6 @@ fn allocator_backing_is_reclaimed_only_through_typed_finalization() {
 
     let recycled = roles.allocate(1).unwrap();
     assert_eq!(recycled.physical_start(), physical_start);
-}
-
-#[test]
-fn immutable_backing_retires_logically_without_allocator_reclamation() {
-    let mut roles = crate::memory::frame_roles::synthetic_frame_role_manager::<1, 8>(0x10_000, 2);
-    let backing = crate::memory::frame_roles::synthetic_immutable_module_backing(0x80_000, 1, 7);
-    let mut registry = ObjectRegistry::<1>::new();
-    let creation = registry.create(DW_OBJECT_TYPE_MEMORY_OBJECT).unwrap();
-    let mut authority = MemoryObjectAuthority::<1, 1>::new();
-    authority
-        .grant_backing(
-            &creation,
-            backing,
-            PAGE_SIZE,
-            MemoryObjectKind::ImmutableBootModule,
-            MemoryProtection::READ,
-        )
-        .unwrap();
-    let final_release = registry.release_creation(creation).unwrap().unwrap();
-    let finalization = authority.take_finalization(final_release).unwrap();
-    assert!(complete_memory_finalization(&mut registry, &mut roles, finalization).is_none());
-
-    assert!(registry.create(DW_OBJECT_TYPE_MEMORY_OBJECT).is_ok());
-    assert_eq!(roles.allocate(2).unwrap().byte_len(), PAGE_SIZE * 2);
 }
 
 #[test]
