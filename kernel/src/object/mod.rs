@@ -14,9 +14,12 @@ mod finalizer;
 )]
 pub(crate) mod slot_queue;
 #[cfg(deepwyrm_integrated)]
-#[allow(
-    unused_imports,
-    reason = "DW0-E2 exports the typed finalizer router ahead of E5 close/teardown consumers"
+#[cfg_attr(
+    not(deepwyrm_production_product),
+    allow(
+        unused_imports,
+        reason = "the live runtime, compiled only into the production product, is the user of these paths"
+    )
 )]
 pub(crate) use finalizer::PayloadFinalizer;
 
@@ -108,23 +111,11 @@ pub(crate) struct BoundCreation {
 }
 
 impl BoundCreation {
-    #[cfg_attr(
-        deepwyrm_production_product,
-        allow(
-            dead_code,
-            reason = "used by host tests and by the compile-fail UI contracts, which build this file without cfg(test)"
-        )
-    )]
+    #[cfg(test)]
     pub(crate) const fn id(&self) -> ObjectId {
         self.reference.id()
     }
-    #[cfg_attr(
-        deepwyrm_production_product,
-        allow(
-            dead_code,
-            reason = "used by host tests and by the compile-fail UI contracts, which build this file without cfg(test)"
-        )
-    )]
+    #[cfg(test)]
     pub(crate) const fn object_type(&self) -> DwObjectType {
         self.reference.object_type()
     }
@@ -1127,13 +1118,7 @@ impl<const CAPACITY: usize> ObjectRegistry<CAPACITY> {
         })
     }
 
-    #[cfg_attr(
-        deepwyrm_production_product,
-        allow(
-            dead_code,
-            reason = "used by host tests and by the compile-fail UI contracts, which build this file without cfg(test)"
-        )
-    )]
+    #[cfg(test)]
     pub(crate) fn handle_into_internal(
         &mut self,
         reference: HandleRef,
@@ -1234,12 +1219,9 @@ impl<const CAPACITY: usize> ObjectRegistry<CAPACITY> {
         Ok(())
     }
 
-    #[cfg_attr(
-        deepwyrm_production_product,
-        allow(
-            dead_code,
-            reason = "used by host tests and by the compile-fail UI contracts, which build this file without cfg(test)"
-        )
+    #[allow(
+        dead_code,
+        reason = "no production caller; kept because the compile-fail fixture object_finalization_direct_complete.rs (object_registry_ui) builds this file without cfg(test) and calls it"
     )]
     pub(crate) fn release_creation(
         &mut self,

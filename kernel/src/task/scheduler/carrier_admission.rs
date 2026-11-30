@@ -147,10 +147,6 @@ impl CarrierAdmissionTicket {
         self.admission_generation
     }
 
-    pub(crate) const fn online_generation(self) -> u64 {
-        self.online_generation
-    }
-
     pub(crate) const fn scheduler_slot_generation(self) -> u64 {
         self.scheduler_slot_generation
     }
@@ -482,6 +478,7 @@ impl<const CAPACITY: usize> CooperativeScheduler<CAPACITY> {
             && state.carrier_admission.schedulable_mask & (1_u64 << ticket.cpu.index()) != 0
     }
 
+    #[cfg(test)]
     pub(crate) fn carrier_accepts_runnable_target(&self, cpu: SchedulerCpuId) -> bool {
         let state = self.state.lock();
         state.carrier_admission.schedulable_mask & (1_u64 << cpu.index()) != 0

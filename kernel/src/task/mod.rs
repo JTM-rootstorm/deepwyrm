@@ -11,7 +11,9 @@ use deepwyrm_abi::{
     DwExceptionType, DwTaskState, DwTaskTerminationInfoV1, DwTerminationReason,
 };
 
-use crate::handle::{DrainResult, HandleTable};
+#[cfg(test)]
+use crate::handle::DrainResult;
+use crate::handle::HandleTable;
 use crate::object::{
     CreationRef, FinalRelease, HandleRef, InternalRef, ObjectId, ObjectRegistry,
     ObjectRegistryError,
@@ -32,35 +34,45 @@ mod scheduler;
     all(deepwyrm_integrated, target_os = "none", target_arch = "x86_64")
 ))]
 mod terminal_handoff;
-#[allow(
-    unused_imports,
-    reason = "Daybreak DB-04 blocked-operation ownership is consumed by F4/F7/F9 before live blocking publication"
+#[cfg_attr(
+    not(deepwyrm_production_product),
+    allow(
+        unused_imports,
+        reason = "Daybreak DB-04 blocked-operation ownership is consumed by F4/F7/F9 before live blocking publication"
+    )
 )]
 pub(crate) use blocked_operation::{
     BlockedOperation, BlockedOperationError, BlockedOperationRegistry, BlockedOperationWinner,
     BlockedOperationsDrained,
 };
-#[allow(
-    unused_imports,
-    reason = "E3 execution state is consumed by E4 architecture entry and later task syscall adapters"
+#[cfg_attr(
+    not(deepwyrm_production_product),
+    allow(
+        unused_imports,
+        reason = "E3 execution state is consumed by E4 architecture entry and later task syscall adapters"
+    )
 )]
 pub(crate) use execution::{
     DeferredCurrentExecutionResources, ExecutionDomain, ExecutionResourceError,
     ExecutionSwitchError, FpSimdPolicy, GeneralPurposeRegisters, PreparedThreadStart,
-    RetiredExitPins, RetiredProcessException, SavedThreadContext, StartThreadError, UserTlsPolicy,
+    RetiredExitPins, SavedThreadContext, StartThreadError, UserTlsPolicy,
 };
-#[allow(
-    unused_imports,
-    reason = "E3 scheduler surface is consumed by the execution coordinator added in this phase"
+#[cfg(test)]
+pub(crate) use scheduler::BlockToken;
+#[cfg_attr(
+    not(deepwyrm_production_product),
+    allow(
+        unused_imports,
+        reason = "E3 scheduler surface is consumed by the execution coordinator added in this phase"
+    )
 )]
 pub(crate) use scheduler::{
-    BlockReservation, BlockReservationFailure, BlockToken, BlockWakeKey, CarrierAdmissionError,
+    BlockReservation, BlockReservationFailure, BlockWakeKey, CarrierAdmissionError,
     CarrierAdmissionLifecycle, CarrierAdmissionSnapshot, CarrierAdmissionTicket,
     CarrierDeadlineState, CarrierResourceTuple, CarrierRuntimeState, CooperativeScheduler,
-    DEFAULT_NORMAL_QUANTUM_NS, IdleScheduleDecision, RunnablePublication, ScheduleDecision,
-    SchedulerCounters, SchedulerCpuId, SchedulerError, SchedulerExecutionClaim,
-    SchedulerIdleAccountingToken, SchedulerPreemptionDecision, SchedulerPreemptionSnapshot,
-    SchedulerQuantumTicket, SchedulerReservation, SchedulerReservationFailure,
+    IdleScheduleDecision, RunnablePublication, ScheduleDecision, SchedulerCpuId, SchedulerError,
+    SchedulerExecutionClaim, SchedulerIdleAccountingToken, SchedulerPreemptionDecision,
+    SchedulerPreemptionSnapshot, SchedulerQuantumTicket, SchedulerReservation,
     SchedulerThreadState,
 };
 #[cfg(any(
@@ -70,10 +82,6 @@ pub(crate) use scheduler::{
 pub(crate) use terminal_handoff::{
     ExitedRootTeardown, TerminalHandoffRoute, exited_root_teardown, terminal_handoff_route,
 };
-
-#[cfg(test)]
-#[allow(unused_imports)]
-pub(crate) use scheduler::SchedulerMigrationRejectionReason;
 
 #[cfg(all(target_os = "none", target_arch = "x86_64"))]
 fn scheduler_requester_cpu() -> SchedulerCpuId {
@@ -575,12 +583,6 @@ impl PreparedThread {
     pub(crate) const fn key(&self) -> ThreadKey {
         self.key
     }
-
-    pub(crate) fn handle(&self) -> &HandleRef {
-        self.handle
-            .as_ref()
-            .expect("prepared Thread retains its unpublished handle")
-    }
 }
 
 impl Drop for PreparedThread {
@@ -785,22 +787,16 @@ pub(crate) fn complete_task_finalization<const OBJECTS: usize>(
     parent_final
 }
 
-pub(crate) mod termination;
-
 #[cfg(test)]
 mod tests;
 
 #[derive(Debug)]
 pub(crate) struct TaskFinalizationError {
     error: TaskError,
-    final_release: FinalRelease,
 }
 impl TaskFinalizationError {
     pub(crate) const fn error(&self) -> TaskError {
         self.error
-    }
-    pub(crate) fn into_final_release(self) -> FinalRelease {
-        self.final_release
     }
 }
 
@@ -855,6 +851,7 @@ impl<const PROCESSES: usize, const THREADS: usize> GroupTeardown<PROCESSES, THRE
         self.thread_count += 1;
     }
 
+    #[cfg(test)]
     pub(crate) const fn len(&self) -> usize {
         self.process_count
     }

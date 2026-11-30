@@ -38,6 +38,7 @@ impl UnmappedLeasePins {
         self.count += 1;
     }
 
+    #[cfg(test)]
     pub(crate) const fn len(&self) -> usize {
         self.count
     }
@@ -153,6 +154,7 @@ impl MappingFinalReleases {
         self.count += 1;
     }
 
+    #[cfg(test)]
     pub(crate) const fn len(&self) -> usize {
         self.count
     }

@@ -332,11 +332,6 @@ fn oldest_keyed_slot<const CAPACITY: usize>(
 /// deadline are returned only by exact winner completion.
 #[must_use = "atomic wait resources must be resumed or terminally discarded"]
 pub(crate) struct AtomicWaitOperation<PIN> {
-    #[allow(
-        dead_code,
-        reason = "recorded but never read; removing it changes settle_atomic_wait's signature and every caller"
-    )]
-    process: ProcessKey,
     thread: ThreadKey,
     blocked: BlockedOperation<()>,
     pin: PIN,
@@ -346,7 +341,6 @@ pub(crate) struct AtomicWaitOperation<PIN> {
 
 impl<PIN> AtomicWaitOperation<PIN> {
     pub(crate) fn new(
-        process: ProcessKey,
         thread: ThreadKey,
         blocked: BlockedOperation<()>,
         pin: PIN,
@@ -354,7 +348,6 @@ impl<PIN> AtomicWaitOperation<PIN> {
         deadline: Option<DeadlineRegistration>,
     ) -> Self {
         Self {
-            process,
             thread,
             blocked,
             pin,
@@ -403,7 +396,6 @@ impl<PIN> AtomicWaitOperation<PIN> {
     ) -> Result<(PIN, AtomicWaitRegistration, Option<DeadlineRegistration>), BlockedOperationError>
     {
         let Self {
-            process: _,
             thread: _,
             blocked,
             pin,
@@ -682,7 +674,6 @@ fn begin_atomic_wait_with_post_registration<
         operations,
         deadline_authority,
         cpu,
-        process,
         thread,
     )
 }
@@ -917,7 +908,6 @@ pub(crate) fn settle_atomic_wait<
     operations: &mut AtomicWaitOperationRegistry<PIN, EXECUTION>,
     mut deadline_authority: Option<&mut dyn WaitDeadlineAuthority>,
     cpu: crate::cpu::CpuIndex,
-    process: ProcessKey,
     thread: ThreadKey,
 ) -> Result<AtomicWaitBegin<PIN>, AtomicWaitBeginFailure<PIN>> {
     let PendingAtomicWaitParts {
@@ -937,7 +927,6 @@ pub(crate) fn settle_atomic_wait<
     match winner {
         None if matched => {
             let mut operation = Some(AtomicWaitOperation::new(
-                process,
                 thread,
                 blocked,
                 pin,
@@ -1629,7 +1618,7 @@ mod tests {
 
     #[test]
     fn terminal_operation_cleanup_returns_pin_registration_and_deadline_once() {
-        let (process, threads, wakes, blocked, ledger, key) = keys::<1>();
+        let (_, threads, wakes, blocked, ledger, key) = keys::<1>();
         let registrations = AtomicWaitRegistry::<1>::new();
         let registration = match registrations
             .register_if_expected(key, wakes[0], 0, || 0)
@@ -1640,7 +1629,6 @@ mod tests {
         };
         let mut operations = AtomicWaitOperationRegistry::<u32, 1>::new();
         let mut operation = Some(AtomicWaitOperation::new(
-            process,
             threads[0],
             blocked.into_iter().next().unwrap(),
             0x55,
@@ -2075,7 +2063,6 @@ mod tests {
             &mut operations,
             None,
             waiter_cpu,
-            process,
             thread,
         )
         .unwrap_or_else(|failure| panic!("settlement failed: {:?}", failure.error));
@@ -2124,7 +2111,6 @@ mod tests {
                 &mut operations,
                 None,
                 crate::cpu::CpuIndex::BOOTSTRAP,
-                process,
                 thread,
             )
             .unwrap_or_else(|failure| panic!("settlement failed: {:?}", failure.error));
@@ -2297,7 +2283,6 @@ mod tests {
             &mut other_operations,
             None,
             crate::cpu::CpuIndex::BOOTSTRAP,
-            other_process,
             other_thread,
         )
         .unwrap_or_else(|failure| panic!("settlement failed: {:?}", failure.error));

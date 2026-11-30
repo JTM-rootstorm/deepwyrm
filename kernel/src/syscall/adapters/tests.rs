@@ -300,11 +300,12 @@ fn write_handle_transfer(
 fn abi_get_info_reports_size_and_writes_only_after_pointer_validation() {
     let mut user = FakeUserMemory::new();
     assert_eq!(
-        abi_get_info(
+        abi_get_info_with_features(
             &mut user,
             DwUserAddress(BASE + 0x100),
             8,
             DwUserAddress(BASE + 0x20),
+            0,
         ),
         DW_STATUS_BUFFER_TOO_SMALL
     );
@@ -317,11 +318,12 @@ fn abi_get_info_reports_size_and_writes_only_after_pointer_validation() {
     user.deny_write = true;
     let before = user.bytes;
     assert_eq!(
-        abi_get_info(
+        abi_get_info_with_features(
             &mut user,
             DwUserAddress(BASE + 0x100),
             64,
             DwUserAddress(BASE + 0x20),
+            0,
         ),
         DW_STATUS_BAD_ADDRESS
     );

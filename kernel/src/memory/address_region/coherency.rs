@@ -89,18 +89,17 @@ pub(crate) struct ShootdownRequest {
 }
 
 impl ShootdownRequest {
-    pub(crate) const fn address_space(self) -> AddressSpaceKey {
-        self.address_space
-    }
-
+    #[cfg(test)]
     pub(crate) const fn generation(self) -> u64 {
         self.generation
     }
 
+    #[cfg(test)]
     pub(crate) const fn mutation(self) -> MappingMutation {
         self.mutation
     }
 
+    #[cfg(test)]
     pub(crate) const fn scope(self) -> InvalidationScope {
         self.scope
     }
@@ -134,6 +133,7 @@ pub(crate) enum AddressSpaceCoherencyError {
 pub(crate) struct Residency {
     cpu: CpuIndex,
     epoch: u64,
+    #[cfg(test)]
     observed_shootdown_generation: u64,
     _cpu_local: PhantomData<*mut ()>,
 }
@@ -143,6 +143,7 @@ impl Residency {
         self.cpu
     }
 
+    #[cfg(test)]
     pub(crate) const fn observed_shootdown_generation(&self) -> u64 {
         self.observed_shootdown_generation
     }
@@ -175,10 +176,12 @@ impl ResidencyWitness {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct LeavePublication {
+    #[cfg(test)]
     acknowledged_generation: Option<u64>,
 }
 
 impl LeavePublication {
+    #[cfg(test)]
     pub(crate) const fn acknowledged_generation(self) -> Option<u64> {
         self.acknowledged_generation
     }
@@ -287,6 +290,7 @@ impl<const CPUS: usize> AddressSpaceCoherency<CPUS> {
         Ok(Residency {
             cpu,
             epoch,
+            #[cfg(test)]
             observed_shootdown_generation: state.shootdown_generation,
             _cpu_local: PhantomData,
         })
@@ -319,7 +323,11 @@ impl<const CPUS: usize> AddressSpaceCoherency<CPUS> {
             _ => None,
         };
         state.residents.members[index] = false;
+        // Only host tests read which generation the leave acknowledged.
+        #[cfg(not(test))]
+        let _ = acknowledged_generation;
         Ok(LeavePublication {
+            #[cfg(test)]
             acknowledged_generation,
         })
     }
@@ -514,6 +522,7 @@ impl<const CPUS: usize> AddressSpaceCoherency<CPUS> {
         Ok(())
     }
 
+    #[cfg(test)]
     pub(crate) fn published_generation(&self) -> u64 {
         self.state.lock().shootdown_generation
     }
@@ -607,6 +616,7 @@ impl<const CPUS: usize> ShootdownBarrier<'_, CPUS> {
         self.targets
     }
 
+    #[cfg(test)]
     pub(crate) fn pending_targets(&self) -> CpuSet<CPUS> {
         let state = self.coherency.state.lock();
         match state.phase {
@@ -680,10 +690,12 @@ pub(crate) struct ReclaimPermit {
 }
 
 impl ReclaimPermit {
+    #[cfg(test)]
     pub(crate) const fn request(&self) -> ShootdownRequest {
         self.request
     }
 
+    #[cfg(test)]
     pub(crate) const fn target_count(&self) -> usize {
         self.target_count
     }
@@ -783,6 +795,7 @@ impl<'a, P, D, const CPUS: usize, const WAIT_STEPS: usize>
 
     /// The settlement of the shootdown this publisher published, if any.
     /// A waiting publisher's only finish.
+    #[cfg(test)]
     pub(crate) fn finish(self) -> ShootdownOutcome {
         assert!(
             self.pending.is_none(),
@@ -858,6 +871,7 @@ struct PendingShootdownParts<const CPUS: usize> {
 }
 
 impl<const CPUS: usize> PendingShootdown<CPUS> {
+    #[cfg(test)]
     pub(crate) fn request(&self) -> ShootdownRequest {
         self.parts
             .as_ref()

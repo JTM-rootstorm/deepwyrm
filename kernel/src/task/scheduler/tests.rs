@@ -964,29 +964,6 @@ fn dw1b_no_peer_consumes_request_without_manufacturing_switch() {
 }
 
 #[test]
-fn dw1b_checked_preemption_depth_defers_exact_request() {
-    let scheduler = CooperativeScheduler::<1>::new();
-    let mut registry = ObjectRegistry::<16>::new();
-    let running = thread_key(&mut registry);
-    scheduler
-        .commit(scheduler.reserve(running).unwrap())
-        .unwrap();
-    scheduler.schedule_next_on(cpu(0)).unwrap();
-    scheduler.preemption_disable_on(cpu(0)).unwrap();
-    let ticket = scheduler.prepare_quantum_on(cpu(0), 1).unwrap();
-    scheduler.publish_quantum_expiry(ticket).unwrap();
-    assert_eq!(
-        scheduler.preempt_current_on(cpu(0)),
-        Ok(SchedulerPreemptionDecision::Deferred)
-    );
-    assert!(scheduler.preemption_enable_on(cpu(0)).unwrap());
-    assert_eq!(
-        scheduler.preemption_enable_on(cpu(0)),
-        Err(SchedulerError::PreemptionDepthUnderflow)
-    );
-}
-
-#[test]
 fn dw1b_block_commit_and_terminal_retirement_win_over_pending_expiry() {
     let scheduler = CooperativeScheduler::<2>::new();
     let mut registry = ObjectRegistry::<16>::new();
@@ -1039,15 +1016,12 @@ fn dw1b_preemption_snapshot_is_exact_and_kernel_private() {
     assert_eq!(armed.running, claim);
     assert_eq!(armed.quantum, Some(ticket));
     assert_eq!(armed.request, None);
-    assert_eq!(armed.preemption_disable_depth, 0);
 
-    scheduler.preemption_disable_on(cpu(0)).unwrap();
     scheduler.publish_quantum_expiry(ticket).unwrap();
     let expired = scheduler.preemption_snapshot_on(cpu(0));
     assert_eq!(expired.running, claim);
     assert_eq!(expired.quantum, None);
     assert_eq!(expired.request, Some(ticket));
-    assert_eq!(expired.preemption_disable_depth, 1);
     assert_eq!(expired.counters.quantum_expirations, 1);
     assert_eq!(expired.counters.involuntary_preemptions, 0);
 }
@@ -2477,101 +2451,6 @@ fn dw1c3_post_steal_accounting_overflow_rolls_back_every_migration_field() {
         scheduler.state.lock().next_migration_generation,
         next_before
     );
-}
-
-#[test]
-fn dw1c4_external_authority_exclusions_leave_the_source_queued() {
-    for exclusion in [
-        SchedulerMigrationRejectionReason::ExecutionPinned,
-        SchedulerMigrationRejectionReason::ScratchPinned,
-        SchedulerMigrationRejectionReason::RendezvousPending,
-    ] {
-        let scheduler = CooperativeScheduler::<1>::new();
-        let mut registry = ObjectRegistry::<16>::new();
-        let subject = thread_key(&mut registry);
-        scheduler
-            .commit_on(cpu(1), scheduler.reserve(subject).unwrap())
-            .unwrap();
-        let source_before = scheduler.counters_on(cpu(1));
-        let target_before = scheduler.counters_on(cpu(0));
-        let generation = scheduler.runnable_start_generation(subject).unwrap();
-        scheduler
-            .set_migration_exclusion(subject, generation, exclusion)
-            .unwrap();
-
-        assert_eq!(
-            scheduler
-                .attempt_migration_revalidation_on(cpu(0), subject, generation)
-                .unwrap(),
-            SchedulerMigrationRejection {
-                thread: subject,
-                execution_generation: generation,
-                cpu: cpu(0),
-                reason: exclusion,
-            }
-        );
-
-        assert_eq!(scheduler.schedule_next_on(cpu(0)).unwrap().current, None);
-        assert_eq!(
-            scheduler.state(subject),
-            Some(SchedulerThreadState::Runnable)
-        );
-        assert_eq!(scheduler.running_cpu(subject), None);
-        assert_eq!(scheduler.counters_on(cpu(1)), source_before);
-        assert_eq!(scheduler.counters_on(cpu(0)), target_before);
-        assert_eq!(scheduler.last_migration(), None);
-        scheduler
-            .clear_migration_exclusion(subject, generation, exclusion)
-            .unwrap();
-        assert_eq!(scheduler.check_invariants(), Ok(()));
-    }
-}
-
-#[test]
-fn selector_migration_exclusion_set_probe_clear_is_generation_exact_and_retryable() {
-    let scheduler = CooperativeScheduler::<1>::new();
-    let mut registry = ObjectRegistry::<16>::new();
-    let subject = thread_key(&mut registry);
-    scheduler
-        .commit_on(cpu(1), scheduler.reserve(subject).unwrap())
-        .unwrap();
-    let generation = scheduler.runnable_start_generation(subject).unwrap();
-    let reason = SchedulerMigrationRejectionReason::ExecutionPinned;
-
-    assert_eq!(
-        scheduler.set_migration_exclusion(subject, generation + 1, reason),
-        Err(SchedulerError::StaleExecutionClaim)
-    );
-    scheduler
-        .set_migration_exclusion(subject, generation, reason)
-        .unwrap();
-    assert_eq!(
-        scheduler.attempt_migration_revalidation_on(cpu(1), subject, generation),
-        Err(SchedulerError::StaleExecutionClaim)
-    );
-    assert_eq!(
-        scheduler.clear_migration_exclusion(
-            subject,
-            generation,
-            SchedulerMigrationRejectionReason::ScratchPinned,
-        ),
-        Err(SchedulerError::StaleExecutionClaim)
-    );
-    assert_eq!(
-        scheduler
-            .attempt_migration_revalidation_on(cpu(0), subject, generation)
-            .unwrap()
-            .reason,
-        reason
-    );
-    scheduler
-        .clear_migration_exclusion(subject, generation, reason)
-        .unwrap();
-    let dispatch = scheduler.schedule_next_on_with_migration(cpu(0)).unwrap();
-    let decision = dispatch.decision();
-    assert_eq!(decision.current, Some(subject));
-    assert!(dispatch.migration().is_some());
-    assert_eq!(scheduler.check_invariants(), Ok(()));
 }
 
 #[test]

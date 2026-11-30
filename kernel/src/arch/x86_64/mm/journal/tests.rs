@@ -5,7 +5,7 @@ use super::*;
 use crate::memory::address_region::{AddressSpaceAuthority, Protection};
 use crate::memory::frame_roles::synthetic_frame_role_manager;
 use crate::memory::object::{MemoryObjectAuthority, MemoryObjectKind};
-use crate::memory::physical::{PhysicalAddressLimit, PhysicalRange};
+use crate::memory::physical::PhysicalAddressLimit;
 use crate::object::ObjectRegistry;
 use deepwyrm_abi::DW_OBJECT_TYPE_MEMORY_OBJECT;
 use std::collections::BTreeMap;
@@ -608,123 +608,6 @@ fn owned_journal_restores_candidate_grants_when_atomic_target_rejects() {
     {
         assert_eq!(candidate.as_ref().unwrap().level(), level);
     }
-    assert_eq!(roles.check_invariants(), Ok(()));
-}
-
-#[test]
-#[allow(
-    unsafe_code,
-    reason = "the host model attests synthetic frame zeroing, root ownership, and immutable module provenance"
-)]
-fn owned_journal_derives_writability_from_the_leaf_replacement() {
-    let limit = PhysicalAddressLimit::new(1_u64 << 40).unwrap();
-    let capabilities = PagingCapabilities {
-        physical_limit: limit,
-    };
-    let mut roles = synthetic_frame_role_manager::<1, 16>(0x1000, 8);
-    let owner = roles.create_table_owner().unwrap();
-    let allocation = roles.allocate(1).unwrap();
-    let root = unsafe { roles.assume_zeroed(allocation) }.unwrap();
-    let root = roles.prepare_table(root, owner, TableLevel::Pml4).unwrap();
-    let root = roles.commit_table(root, None).unwrap();
-    let page_tables =
-        unsafe { PageTableRoot::from_owned_root(root.physical_start(), capabilities) }.unwrap();
-
-    let mut candidates: [Option<TableCandidateGrant>; 3] = [const { None }; 3];
-    for (slot, level) in [TableLevel::Pdpt, TableLevel::Pd, TableLevel::Pt]
-        .into_iter()
-        .enumerate()
-    {
-        let allocation = roles.allocate(1).unwrap();
-        let zeroed = unsafe { roles.assume_zeroed(allocation) }.unwrap();
-        candidates[slot] = Some(roles.prepare_table(zeroed, owner, level).unwrap());
-    }
-    let candidate_addresses: [u64; 3] = core::array::from_fn(|slot| {
-        candidates[slot]
-            .as_ref()
-            .expect("candidate slot is populated")
-            .physical_start()
-    });
-
-    let immutable_range = PhysicalRange::new(0x20_000, BASE_PAGE_SIZE).unwrap();
-    let backing = unsafe { roles.import_immutable_module(immutable_range, 0) }.unwrap();
-    let page = VirtualPage::new(0x4000).unwrap();
-    let mut target = FakeTarget::default();
-
-    {
-        let mut journal = OwnedPageTableJournal::<_, 1, 16, 3, 8, 1>::new(
-            &mut target,
-            storage(),
-            &mut roles,
-            root,
-            limit,
-            &mut candidates,
-        )
-        .unwrap();
-        journal
-            .authorize_leaf(backing.identity(), 0, backing.physical_start())
-            .unwrap();
-        assert_eq!(
-            page_tables.map_page(
-                &mut journal,
-                page,
-                backing.physical_start(),
-                MappingPermissions::USER_READ_WRITE,
-                &candidate_addresses,
-            ),
-            Err(super::super::MapError::TableClaimRejected)
-        );
-    }
-    assert!(candidates.iter().all(Option::is_some));
-    assert!(target.entries.is_empty());
-
-    {
-        let mut journal = OwnedPageTableJournal::<_, 1, 16, 3, 8, 1>::new(
-            &mut target,
-            storage(),
-            &mut roles,
-            root,
-            limit,
-            &mut candidates,
-        )
-        .unwrap();
-        journal
-            .authorize_leaf(backing.identity(), 0, backing.physical_start())
-            .unwrap();
-        page_tables
-            .map_page(
-                &mut journal,
-                page,
-                backing.physical_start(),
-                MappingPermissions::USER_READ_ONLY,
-                &candidate_addresses,
-            )
-            .unwrap();
-        journal.publish().unwrap();
-    }
-    assert!(candidates.iter().all(Option::is_none));
-    let published = target.entries.clone();
-
-    {
-        let mut journal = OwnedPageTableJournal::<_, 1, 16, 3, 8, 1>::new(
-            &mut target,
-            storage(),
-            &mut roles,
-            root,
-            limit,
-            &mut candidates,
-        )
-        .unwrap();
-        journal
-            .authorize_leaf(backing.identity(), 0, backing.physical_start())
-            .unwrap();
-        assert_eq!(
-            page_tables.protect_page(&mut journal, page, MappingPermissions::USER_READ_WRITE,),
-            Err(super::super::MapError::TableClaimRejected)
-        );
-    }
-    assert_eq!(target.entries, published);
-    assert_eq!(target.invalidated, [page.address()]);
     assert_eq!(roles.check_invariants(), Ok(()));
 }
 

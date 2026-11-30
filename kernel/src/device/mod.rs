@@ -8,48 +8,49 @@ mod q35_interrupt;
 mod resource;
 
 pub(crate) use interrupt::InterruptPayloadBinding;
-#[allow(
-    unused_imports,
-    reason = "D3 exports the complete typed Interrupt seam before D5 production publication"
+#[cfg(test)]
+pub(crate) use interrupt::{
+    InterruptAckOutcome, InterruptKey, InterruptPlatformAck, InterruptPlatformModel,
+    prepare_interrupt_ack,
+};
+#[cfg_attr(
+    not(deepwyrm_production_product),
+    allow(
+        unused_imports,
+        reason = "only the production product links the whole kernel; host-library and host-test builds each use a subset"
+    )
 )]
 pub(crate) use interrupt::{
-    InterruptAckOutcome, InterruptAckTransaction, InterruptAuthority, InterruptCleanup,
-    InterruptCreateError, InterruptDelivery, InterruptDeliveryDisposition, InterruptError,
-    InterruptFinalization, InterruptFinalizer, InterruptInfoProvider, InterruptKey,
-    InterruptPlatform, InterruptPlatformAck, InterruptPlatformError, InterruptPlatformModel,
-    InterruptWaitFailure, InterruptWaitOutcome, InterruptWaitSource,
-    complete_interrupt_finalization, interrupt_ack, interrupt_create, prepare_interrupt_ack,
+    InterruptAuthority, InterruptCleanup, InterruptCreateError, InterruptDeliveryDisposition,
+    InterruptError, InterruptFinalizer, InterruptInfoProvider, InterruptPlatform,
+    InterruptPlatformError, InterruptWaitOutcome, InterruptWaitSource,
+    complete_interrupt_finalization, interrupt_ack, interrupt_create,
 };
 
 #[cfg(any(test, deepwyrm_dw1e_platform))]
-#[allow(
-    unused_imports,
-    reason = "the q35 live platform exports are consumed only by target activation"
+#[cfg_attr(
+    not(deepwyrm_production_product),
+    allow(
+        unused_imports,
+        reason = "only the production product links the whole kernel; host-library and host-test builds each use a subset"
+    )
 )]
 pub(crate) use q35_interrupt::{
-    Q35BspCheckRequest, Q35BspRetirementCarrier, Q35DeliverySnapshot, Q35InterruptCounterSnapshot,
-    Q35InterruptPlatform, Q35RetirementRequestStatus, Q35TerminalFreeze,
+    Q35BspCheckRequest, Q35BspRetirementCarrier, Q35DeliverySnapshot, Q35InterruptPlatform,
+    Q35RetirementRequestStatus,
 };
 
-#[allow(
-    unused_imports,
-    reason = "typed finalization consumes the exact binding identity"
-)]
 pub(crate) use interrupt::InterruptBinding;
 
 pub(crate) use resource::DeviceResourceBinding;
-#[allow(
-    unused_imports,
-    reason = "D2 exports the complete typed DeviceResource seam before D5 production publication"
-)]
 pub(crate) use resource::{
-    DeviceResourceAuthority, DeviceResourceCleanup, DeviceResourceCreateError,
-    DeviceResourceDescriptor, DeviceResourceError, DeviceResourceFinalization,
-    DeviceResourceFinalizer, DeviceResourceGrantLease, DeviceResourceInfoProvider,
-    DeviceResourceKey, cancel_unpublished_device_resource_claim,
+    DeviceResourceAuthority, DeviceResourceCleanup, DeviceResourceDescriptor, DeviceResourceError,
+    DeviceResourceFinalizer, DeviceResourceInfoProvider, cancel_unpublished_device_resource_claim,
     complete_device_resource_finalization, complete_device_resource_finalization_with_grants,
     pci_command, pci_config_read, pio_read, pio_write,
 };
+#[cfg(test)]
+pub(crate) use resource::{DeviceResourceCreateError, DeviceResourceKey};
 
 #[cfg(test)]
 mod interrupt_tests;

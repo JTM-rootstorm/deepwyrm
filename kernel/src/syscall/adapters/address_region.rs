@@ -433,6 +433,7 @@ impl PreparedAddressRegionMutation {
         Ok(())
     }
 
+    #[cfg(test)]
     pub(crate) fn abort(self) {}
 }
 
@@ -572,6 +573,7 @@ pub(crate) fn prepare_address_region_mutation<
     .map(|target| PreparedAddressRegionMutation { target })
 }
 
+#[cfg(test)]
 pub(crate) fn process_handle_target<
     const OBJECTS: usize,
     const GROUPS: usize,
@@ -598,6 +600,7 @@ pub(crate) fn process_handle_target<
     Ok(target)
 }
 
+#[cfg(test)]
 pub(crate) fn address_region_map<
     U: UserPageAccess,
     P: crate::memory::address_region::AddressSpacePublisher,
@@ -665,6 +668,7 @@ where
     )
 }
 
+#[cfg(test)]
 fn address_region_map_preflighted<
     PIN: crate::memory::usercopy::PinnedUserPages,
     P: crate::memory::address_region::AddressSpacePublisher,

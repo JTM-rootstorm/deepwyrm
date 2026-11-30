@@ -314,6 +314,7 @@ impl<const RANGE_CAPACITY: usize, const ROLE_CAPACITY: usize>
         }
     }
 
+    #[cfg(test)]
     pub(crate) fn check_invariants(&self) -> Result<(), FrameRoleError> {
         let mut dynamic_pages = 0_u64;
         for (left_index, left) in self.slot_views() {
@@ -360,6 +361,7 @@ impl<const RANGE_CAPACITY: usize, const ROLE_CAPACITY: usize>
     /// is still its uninitialized allocation and no run holds the table's
     /// role. After it the runs holding the table's role are exactly the
     /// staged runs, which hold exactly the layout's pages.
+    #[cfg(test)]
     fn check_storage(&self) -> Result<(), FrameRoleError> {
         const VIOLATION: Result<(), FrameRoleError> = Err(FrameRoleError::InvariantViolation);
         let staged = self.staged_count();

@@ -3,6 +3,10 @@ use super::*;
 impl<const RANGE_CAPACITY: usize, const ROLE_CAPACITY: usize>
     FrameRoleManager<RANGE_CAPACITY, ROLE_CAPACITY>
 {
+    #[allow(
+        dead_code,
+        reason = "production builds the manager in place (from_boot_map_in); kept for the host tests and because the compile-fail fixture private_frame_role_manager_new.rs (physical_ownership_ui) names it"
+    )]
     pub(super) fn new(
         allocator: PhysicalFrameAllocator<RANGE_CAPACITY>,
     ) -> Result<Self, FrameRoleError> {
@@ -43,6 +47,10 @@ impl<const RANGE_CAPACITY: usize, const ROLE_CAPACITY: usize>
     #[allow(
         unsafe_code,
         reason = "boot ownership uniqueness cannot be derived from a repeatable sanitized-map value alone"
+    )]
+    #[allow(
+        dead_code,
+        reason = "production uses from_boot_map_in; kept because the compile-fail fixtures safe_frame_role_manager_init.rs and reused_sanitized_map.rs (physical_ownership_ui) assert its contract"
     )]
     pub(crate) unsafe fn from_boot_map(
         map: SanitizedBootMap,
@@ -269,6 +277,7 @@ impl<const RANGE_CAPACITY: usize, const ROLE_CAPACITY: usize>
         Ok(())
     }
 
+    #[cfg(test)]
     pub(crate) fn assign_object_backing(
         &mut self,
         grant: ZeroedGrant,
@@ -332,6 +341,7 @@ impl<const RANGE_CAPACITY: usize, const ROLE_CAPACITY: usize>
     ///
     /// The caller must have validated the range's boot provenance, role, and
     /// lifetime against the copied handoff and live architecture state.
+    #[cfg(test)]
     #[allow(
         unsafe_code,
         reason = "external boot provenance cannot be derived from allocator state alone"
@@ -519,33 +529,6 @@ impl<const RANGE_CAPACITY: usize, const ROLE_CAPACITY: usize>
         })
     }
 
-    /// Imports immutable module pages as typed read-only object backing.
-    ///
-    /// # Safety
-    ///
-    /// The caller must have validated the module reservation, immutable
-    /// lifetime, initialized tail bytes, and exclusion from allocator ranges.
-    #[allow(
-        unsafe_code,
-        reason = "immutable boot-module provenance is established by the boot handoff boundary"
-    )]
-    pub(crate) unsafe fn import_immutable_module(
-        &mut self,
-        range: PhysicalRange,
-        module_index: u32,
-    ) -> Result<ObjectBackingGrant, FrameRoleError> {
-        let pages = self.validate_immutable_module_range(range)?;
-        let identity =
-            self.insert_role(pages, FrameRole::ExternalImmutableModule { module_index })?;
-        Ok(ObjectBackingGrant {
-            identity: BackingIdentity(identity),
-            range: pages,
-            kind: ObjectBackingKind::ImmutableModule { module_index },
-            pages: pages.page_count(),
-            runs: 1,
-        })
-    }
-
     /// Imports one admitted PCI memory BAR as typed device-register backing.
     /// The role is permanent: BARs never move once the kernel has probed them.
     ///
@@ -620,9 +603,7 @@ impl<const RANGE_CAPACITY: usize, const ROLE_CAPACITY: usize>
             ObjectBackingKind::AllocatorIndexed => {
                 self.release_eager_index(grant.identity.0, RootUse::Eager, grant.pages)
             }
-            ObjectBackingKind::ImmutableModule { .. } | ObjectBackingKind::DeviceMmio => {
-                Err(FrameRoleError::WrongRole)
-            }
+            ObjectBackingKind::DeviceMmio => Err(FrameRoleError::WrongRole),
         };
         if let Err(error) = result {
             return Err(GrantTransitionError::new(error, grant));
@@ -649,6 +630,7 @@ impl<const RANGE_CAPACITY: usize, const ROLE_CAPACITY: usize>
 
     /// Confirms that one exact base page belongs to the boot-authenticated
     /// kernel image segment whose permissions C2 is about to retain.
+    #[cfg(test)]
     pub(crate) fn validate_kernel_image_page(
         &self,
         physical_start: u64,
@@ -665,6 +647,7 @@ impl<const RANGE_CAPACITY: usize, const ROLE_CAPACITY: usize>
             .ok_or(FrameRoleError::WrongRole)
     }
 
+    #[cfg(test)]
     pub(crate) fn role(
         &self,
         identity: FrameRoleIdentity,
@@ -756,19 +739,6 @@ impl<const RANGE_CAPACITY: usize, const ROLE_CAPACITY: usize>
             range.byte_len() / BASE_PAGE_SIZE,
             self.allocator.physical_limit(),
         )?;
-        self.validate_external_pages(pages)
-    }
-
-    fn validate_immutable_module_range(
-        &self,
-        range: PhysicalRange,
-    ) -> Result<PageRange, FrameRoleError> {
-        if !range.physical_start().is_multiple_of(BASE_PAGE_SIZE) {
-            return Err(FrameRoleError::Physical(
-                PhysicalMemoryError::InvalidPageRange,
-            ));
-        }
-        let pages = PageRange::cover(range, self.allocator.physical_limit())?;
         self.validate_external_pages(pages)
     }
 

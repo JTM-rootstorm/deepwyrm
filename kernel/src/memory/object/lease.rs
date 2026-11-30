@@ -326,11 +326,6 @@ impl<const OBJECTS: usize, const LEASES: usize> MemoryObjectAuthority<OBJECTS, L
             {
                 return Err(MemoryObjectError::ProtectionCeiling);
             }
-            if matches!(object.kind, MemoryObjectKind::ImmutableBootModule)
-                && request.protection.writable()
-            {
-                return Err(MemoryObjectError::ProtectionCeiling);
-            }
             let range = object_range(object, request.object_offset, request.byte_len)?;
             if (request.protection.writable() && executable[object_slot])
                 || (request.protection.executable() && writable[object_slot])
@@ -408,7 +403,6 @@ impl<const OBJECTS: usize, const LEASES: usize> MemoryObjectAuthority<OBJECTS, L
                 object_slot,
                 range,
                 protection: request.protection,
-                mapping_authority: request.mapping_authority,
             };
             pending[position] = Some(PendingLease {
                 slot,

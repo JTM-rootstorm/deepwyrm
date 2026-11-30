@@ -84,10 +84,6 @@ impl PciBar {
     pub(crate) const fn size(self) -> u64 {
         self.size
     }
-
-    pub(crate) const fn prefetchable(self) -> bool {
-        self.prefetchable
-    }
 }
 
 /// Why a BAR slot holds no admitted memory range.
@@ -125,6 +121,7 @@ impl PciFunction {
         self.address
     }
 
+    #[cfg(test)]
     pub(crate) const fn ids(&self) -> u32 {
         self.ids
     }

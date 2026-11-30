@@ -4,14 +4,6 @@
 //! split. Whether pages are present and permit the requested access remains an
 //! injected address-space responsibility in `usercopy`.
 
-#![cfg_attr(
-    not(test),
-    allow(
-        dead_code,
-        reason = "DW0-C foundation is consumed by the pending address-space adapter"
-    )
-)]
-
 /// Exclusive end of the lower canonical half under four-level x86_64 paging.
 pub(crate) const X86_64_USER_END_EXCLUSIVE: u64 = 0x0000_8000_0000_0000;
 
@@ -26,6 +18,7 @@ impl UserAccess {
     pub(crate) const READ: Self = Self(1 << 0);
     pub(crate) const WRITE: Self = Self(1 << 1);
     pub(crate) const EXECUTE: Self = Self(1 << 2);
+    #[cfg(test)]
     pub(crate) const READ_WRITE: Self = Self(Self::READ.0 | Self::WRITE.0);
 
     pub(crate) const fn includes(self, required: Self) -> bool {
@@ -41,14 +34,8 @@ impl UserAccess {
 pub(crate) enum EmptyAddressRule {
     /// A zero byte length is invalid.
     Reject,
-    /// Only address zero is accepted; no alignment check is performed.
-    NullOnly,
-    /// A nonzero, aligned address in the user range is required.
-    UserOnly,
     /// Address zero or an aligned address in the user range is accepted.
     NullOrUser,
-    /// The unused address scalar is ignored entirely.
-    Ignored,
 }
 
 /// Numeric layout used to validate a process user address space.
@@ -63,13 +50,10 @@ pub(crate) struct UserAddressSpace {
 pub(crate) enum UserRangeError {
     InvalidAddressSpace,
     InvalidAlignment,
-    InvalidStride,
     EmptyRange,
-    NullRequired,
     NullAddress,
     OutsideUserAddressSpace,
     AddressOverflow,
-    ByteLengthOverflow,
 }
 
 impl UserAddressSpace {
@@ -104,14 +88,17 @@ impl UserAddressSpace {
         Self::new(page_size, X86_64_USER_END_EXCLUSIVE, page_size)
     }
 
+    #[cfg(test)]
     pub(crate) const fn minimum_address(self) -> u64 {
         self.minimum_address
     }
 
+    #[cfg(test)]
     pub(crate) const fn end_exclusive(self) -> u64 {
         self.end_exclusive
     }
 
+    #[cfg(test)]
     pub(crate) const fn page_size(self) -> u64 {
         self.page_size
     }
@@ -163,32 +150,6 @@ impl UserRange {
         })
     }
 
-    pub(crate) fn from_count_stride(
-        address_space: UserAddressSpace,
-        start: u64,
-        count: u64,
-        stride: u64,
-        alignment: u64,
-        access: UserAccess,
-        empty_rule: EmptyAddressRule,
-    ) -> Result<Self, UserRangeError> {
-        if stride == 0 {
-            return Err(UserRangeError::InvalidStride);
-        }
-        let byte_len = match count.checked_mul(stride) {
-            Some(byte_len) => byte_len,
-            None => return Err(UserRangeError::ByteLengthOverflow),
-        };
-        Self::new(
-            address_space,
-            start,
-            byte_len,
-            alignment,
-            access,
-            empty_rule,
-        )
-    }
-
     fn empty(
         address_space: UserAddressSpace,
         start: u64,
@@ -198,23 +159,11 @@ impl UserRange {
     ) -> Result<Self, UserRangeError> {
         match empty_rule {
             EmptyAddressRule::Reject => return Err(UserRangeError::EmptyRange),
-            EmptyAddressRule::NullOnly => {
-                if start != 0 {
-                    return Err(UserRangeError::NullRequired);
-                }
-            }
-            EmptyAddressRule::UserOnly => {
-                if start == 0 {
-                    return Err(UserRangeError::NullAddress);
-                }
-                Self::validate_empty_user_address(address_space, start, alignment)?;
-            }
             EmptyAddressRule::NullOrUser => {
                 if start != 0 {
                     Self::validate_empty_user_address(address_space, start, alignment)?;
                 }
             }
-            EmptyAddressRule::Ignored => {}
         }
         Ok(Self {
             address_space,

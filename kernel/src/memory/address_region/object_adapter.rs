@@ -724,6 +724,7 @@ impl<const OBJECTS: usize, const SLOTS: usize> AddressRegionObjectAuthority<OBJE
         })
     }
 
+    #[cfg(test)]
     #[allow(
         clippy::too_many_arguments,
         reason = "the compatibility wrapper preserves the existing root-region factory surface"

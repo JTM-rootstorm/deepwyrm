@@ -774,7 +774,6 @@ pub(crate) fn begin_registered_wait<
     };
 
     let mut operation = Some(WaitOperation::new(
-        process,
         thread,
         blocked,
         output,

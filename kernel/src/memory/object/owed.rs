@@ -39,6 +39,7 @@ impl<const OBJECTS: usize, const LEASES: usize> MemoryObjectAuthority<OBJECTS, L
     }
 
     /// How many owed backings are queued.
+    #[cfg(test)]
     pub(crate) fn owed_backing_count(&self) -> usize {
         self.backings_len
     }
@@ -94,6 +95,7 @@ impl<const OBJECTS: usize, const LEASES: usize> MemoryObjectAuthority<OBJECTS, L
     /// its root is freed and its reservation ends (DW2 §12.11 part 2 items
     /// 7 and 8). `true` if any remain.
     #[cfg(deepwyrm_integrated)]
+    #[cfg(test)]
     pub(crate) fn finalize_owed_step<
         const REGISTRY_OBJECTS: usize,
         const RANGE_CAPACITY: usize,

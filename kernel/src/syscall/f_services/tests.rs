@@ -2191,7 +2191,6 @@ fn a_two_phase_atomic_wait_settles_outside_its_holds() {
                 &mut fixture.tasks,
                 &fixture.execution,
                 crate::cpu::CpuIndex::BOOTSTRAP,
-                fixture.process,
                 fixture.thread,
                 None,
             )

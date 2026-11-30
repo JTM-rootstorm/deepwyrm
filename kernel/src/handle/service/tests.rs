@@ -268,17 +268,25 @@ fn object_info_enforces_inspect_then_topic_and_type_order() {
 }
 
 #[test]
+#[allow(
+    unsafe_code,
+    reason = "the synthetic manager helper attests complete zeroing before typed backing assignment"
+)]
 fn memory_object_info_reports_exact_logical_size() {
     let mut registry = ObjectRegistry::<1>::new();
     let creation = registry.create(DW_OBJECT_TYPE_MEMORY_OBJECT).unwrap();
     let mut memory = MemoryObjectAuthority::<1, 1>::new();
-    let backing = crate::memory::frame_roles::synthetic_immutable_module_backing(0x30_000, 2, 9);
+    let mut roles = crate::memory::frame_roles::synthetic_frame_role_manager::<1, 8>(0x30_000, 2);
+    let allocation = roles.allocate(2).unwrap();
+    // SAFETY: the host model never dereferences synthetic physical memory.
+    let zeroed = unsafe { roles.assume_zeroed(allocation) }.unwrap();
+    let backing = roles.assign_object_backing(zeroed).unwrap();
     memory
         .grant_backing(
             &creation,
             backing,
             PAGE_SIZE + 1,
-            MemoryObjectKind::ImmutableBootModule,
+            MemoryObjectKind::PageBacked,
             MemoryProtection::READ,
         )
         .unwrap();
@@ -310,7 +318,6 @@ fn memory_object_info_reports_exact_logical_size() {
         .unwrap()
         .expect("last MemoryObject handle yields cleanup authority");
     let finalization = memory.take_finalization(final_release).unwrap();
-    let mut roles = crate::memory::frame_roles::synthetic_frame_role_manager::<1, 1>(0x80_000, 1);
     assert!(complete_memory_finalization(&mut registry, &mut roles, finalization).is_none());
 }
 
