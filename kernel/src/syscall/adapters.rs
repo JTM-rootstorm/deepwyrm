@@ -3387,9 +3387,7 @@ fn interrupt_create_status(error: InterruptCreateError) -> DwStatus {
         | InterruptCreateError::Registry(ObjectRegistryError::ReferenceCountExhausted) => {
             DW_STATUS_NO_RESOURCES
         }
-        InterruptCreateError::Registry(_) | InterruptCreateError::Publication(_) => {
-            DW_STATUS_BAD_STATE
-        }
+        InterruptCreateError::Registry(_) => DW_STATUS_BAD_STATE,
         InterruptCreateError::Interrupt(error) => match error {
             InterruptError::InvalidRights => DW_STATUS_INVALID_ARGUMENT,
             InterruptError::Capacity => DW_STATUS_NO_RESOURCES,

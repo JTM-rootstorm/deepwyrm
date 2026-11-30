@@ -10,9 +10,7 @@ use deepwyrm_abi::{
     DwSignals, DwStatus, dw_rights_are_compatible,
 };
 
-use crate::handle::{
-    AcceptedObjectTypes, HandleReservationError, HandleTable, HandleTableError, ResolvedHandle,
-};
+use crate::handle::{AcceptedObjectTypes, HandleTable, HandleTableError, ResolvedHandle};
 use crate::object::{
     CreationRef, FinalRelease, InternalRef, ObjectId, ObjectRegistry, ObjectRegistryError,
 };
@@ -185,6 +183,7 @@ pub(crate) trait InterruptPlatform {
     fn stage_retirement_retry(&self, _binding: InterruptBinding) {}
 }
 
+#[cfg(test)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum PlatformSourceState {
     Reserved,
@@ -192,6 +191,7 @@ enum PlatformSourceState {
     Masked,
 }
 
+#[cfg(test)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 struct PlatformSourceRecord {
     source: u32,
@@ -199,6 +199,7 @@ struct PlatformSourceRecord {
     state: PlatformSourceState,
 }
 
+#[cfg(test)]
 struct PlatformSourceSlot {
     generation: u64,
     record: Option<PlatformSourceRecord>,
@@ -209,11 +210,13 @@ struct PlatformSourceSlot {
 /// This authority performs no architecture-controller access. DW1-E may
 /// implement the same narrow platform trait for q35 routing after its own
 /// vector/controller contract is reached.
+#[cfg(test)]
 pub(crate) struct InterruptPlatformModel<const SOURCES: usize> {
     domain: u64,
     sources: IrqSpinMutex<[PlatformSourceSlot; SOURCES]>,
 }
 
+#[cfg(test)]
 impl<const SOURCES: usize> InterruptPlatformModel<SOURCES> {
     pub(crate) fn new() -> Self {
         Self {
@@ -253,6 +256,7 @@ impl<const SOURCES: usize> InterruptPlatformModel<SOURCES> {
     }
 }
 
+#[cfg(test)]
 impl<const SOURCES: usize> InterruptPlatform for InterruptPlatformModel<SOURCES> {
     fn reserve_source(
         &self,
@@ -367,6 +371,7 @@ impl<const SOURCES: usize> InterruptPlatform for InterruptPlatformModel<SOURCES>
     }
 }
 
+#[cfg(test)]
 fn exact_platform_slot_mut<const SOURCES: usize>(
     domain: u64,
     slots: &mut [PlatformSourceSlot; SOURCES],
@@ -385,6 +390,7 @@ fn exact_platform_slot_mut<const SOURCES: usize>(
         .ok_or(InterruptPlatformError::StaleBinding)
 }
 
+#[cfg(test)]
 fn exact_platform_record_mut<const SOURCES: usize>(
     domain: u64,
     slots: &mut [PlatformSourceSlot; SOURCES],
@@ -425,7 +431,6 @@ pub(crate) enum InterruptCreateError {
     Handle(HandleTableError),
     Registry(ObjectRegistryError),
     Interrupt(InterruptError),
-    Publication(HandleReservationError),
 }
 
 #[must_use = "typed Interrupt bindings must be sealed before publication"]
@@ -586,6 +591,7 @@ impl<const INTERRUPTS: usize> InterruptAuthority<INTERRUPTS> {
         interrupt.state = InterruptState::Armed;
     }
 
+    #[cfg(test)]
     pub(crate) fn deliver<const WAITERS: usize>(
         &self,
         delivery: InterruptDelivery,
@@ -867,6 +873,7 @@ impl<const INTERRUPTS: usize> InterruptWaitSource for InterruptAuthority<INTERRU
             InterruptState::Pending { .. } | InterruptState::AckPrepared { .. }
         ) {
             return Ok(InterruptWaitOutcome::Ready {
+                #[cfg(test)]
                 observed: DW_SIGNAL_SIGNALED,
                 pin: target.into_internal(),
             });
@@ -1059,6 +1066,7 @@ fn take_finalized_interrupt<const INTERRUPTS: usize>(
 #[must_use = "Interrupt wait outcomes retain one exact generic pin"]
 pub(crate) enum InterruptWaitOutcome {
     Ready {
+        #[cfg(test)]
         observed: DwSignals,
         pin: InternalRef,
     },

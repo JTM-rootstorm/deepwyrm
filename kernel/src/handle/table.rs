@@ -325,6 +325,7 @@ impl HandleTransferPublishError {
 #[derive(Debug)]
 pub(crate) struct HandleReferencePublishError {
     error: HandleReservationError,
+    #[cfg(test)]
     reference: HandleRef,
 }
 
@@ -333,6 +334,7 @@ impl HandleReferencePublishError {
         self.error
     }
 
+    #[cfg(test)]
     pub(crate) fn into_reference(self) -> HandleRef {
         self.reference
     }
@@ -1576,6 +1578,7 @@ impl HandleTransferReservation {
         if self.domain != table.domain {
             return Err(HandleReferencePublishError {
                 error: HandleReservationError::ForeignTable,
+                #[cfg(test)]
                 reference,
             });
         }
@@ -1585,13 +1588,18 @@ impl HandleTransferReservation {
         {
             return Err(HandleReferencePublishError {
                 error: HandleReservationError::Conflict,
+                #[cfg(test)]
                 reference,
             });
         }
         if let Err(error) =
             table.validate_reservation(self.reservation, SlotReservationKind::Destination)
         {
-            return Err(HandleReferencePublishError { error, reference });
+            return Err(HandleReferencePublishError {
+                error,
+                #[cfg(test)]
+                reference,
+            });
         }
         let info = PublishedHandleInfo {
             handle: self.reservation.handle,

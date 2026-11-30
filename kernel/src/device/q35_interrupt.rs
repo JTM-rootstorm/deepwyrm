@@ -5,8 +5,6 @@
 //! entering object finalization. The fixed route stays unmasked across all
 //! ordinary userspace acknowledgement outcomes.
 
-use core::sync::atomic::{AtomicU64, Ordering};
-
 #[cfg(test)]
 use crate::arch::x86_64::acpi::IoApicRedirectionEntry;
 use crate::arch::x86_64::acpi::{
@@ -143,10 +141,6 @@ pub(crate) trait Q35InterruptController: Sync {
     fn current_cpu_is_bsp(&self) -> Result<bool, Q35ControllerError>;
     fn publish_bsp_check(&self, request: Q35BspCheckRequest) -> Result<(), Q35ControllerError>;
     fn notify_bsp_check(&self, request: Q35BspCheckRequest) -> Result<(), Q35ControllerError>;
-    fn request_terminal_bsp_check(
-        &self,
-        request: Q35BspCheckRequest,
-    ) -> Result<(), Q35ControllerError>;
     fn complete_bsp_check(&self, _request: Q35BspCheckRequest) -> Result<(), Q35ControllerError> {
         Ok(())
     }
@@ -252,13 +246,6 @@ impl Q35InterruptController for ValidatedQ35IoApic {
             .map_err(|_| Q35ControllerError::Access)
     }
 
-    fn request_terminal_bsp_check(
-        &self,
-        request: Q35BspCheckRequest,
-    ) -> Result<(), Q35ControllerError> {
-        crate::time::request_q35_bsp_terminal_check(request).map_err(|_| Q35ControllerError::Access)
-    }
-
     fn complete_bsp_check(&self, request: Q35BspCheckRequest) -> Result<(), Q35ControllerError> {
         crate::time::complete_q35_bsp_retirement_check(request)
             .map_err(|_| Q35ControllerError::Access)
@@ -316,36 +303,9 @@ pub(crate) enum Q35DeliverySnapshot {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum Q35TerminalFreeze {
-    Deferred,
-    Complete(Q35InterruptCounterSnapshot),
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 struct Q35RetirementIdleProof {
     generation: u64,
     reads: u64,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum Q35TerminalFreezeState {
-    Masking(u64),
-    Masked(u64),
-    Checking(u64),
-    Replaying(u64),
-    Complete(u64),
-}
-
-impl Q35TerminalFreezeState {
-    const fn generation(self) -> u64 {
-        match self {
-            Self::Masking(generation)
-            | Self::Masked(generation)
-            | Self::Checking(generation)
-            | Self::Replaying(generation)
-            | Self::Complete(generation) => generation,
-        }
-    }
 }
 
 #[derive(Clone, Copy)]
@@ -355,10 +315,6 @@ struct Q35SourceState {
     in_handler: u32,
     next_request_generation: u64,
     retirement_request: Option<Q35RetirementRequestState>,
-    terminal_request: Option<Q35BspCheckRequest>,
-    terminal_request_published: bool,
-    terminal_freeze: Option<Q35TerminalFreezeState>,
-    terminal_snapshot: Option<Q35InterruptCounterSnapshot>,
     retirement_idle_proof: Option<Q35RetirementIdleProof>,
 }
 
@@ -370,74 +326,8 @@ impl Q35SourceState {
             in_handler: 0,
             next_request_generation: 1,
             retirement_request: None,
-            terminal_request: None,
-            terminal_request_published: false,
-            terminal_freeze: None,
-            terminal_snapshot: None,
             retirement_idle_proof: None,
         }
-    }
-}
-
-/// A terminal mask blocks new snapshots but must not strand an exact
-/// pre-Masking typed acknowledgement. Replaying and completion are terminal
-/// boundaries: by then the typed state was observed quiescent.
-fn terminal_ack_permitted(source: &Q35SourceState, generation: u64) -> bool {
-    match source.terminal_freeze {
-        None => true,
-        Some(
-            Q35TerminalFreezeState::Masking(current)
-            | Q35TerminalFreezeState::Masked(current)
-            | Q35TerminalFreezeState::Checking(current),
-        ) => current == generation,
-        Some(Q35TerminalFreezeState::Replaying(_) | Q35TerminalFreezeState::Complete(_)) => false,
-    }
-}
-
-pub(crate) struct Q35InterruptCounters {
-    physical_entries: AtomicU64,
-    exact_deliveries: AtomicU64,
-    pending_deliveries: AtomicU64,
-    acknowledgements: AtomicU64,
-    stale_orphans: AtomicU64,
-    route_masks: AtomicU64,
-    route_unmasks: AtomicU64,
-    final_releases: AtomicU64,
-    generation_replacements: AtomicU64,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) struct Q35InterruptCounterSnapshot {
-    pub(crate) physical_entries: u64,
-    pub(crate) exact_deliveries: u64,
-    pub(crate) pending_deliveries: u64,
-    pub(crate) acknowledgements: u64,
-    pub(crate) stale_orphans: u64,
-    pub(crate) route_masks: u64,
-    pub(crate) route_unmasks: u64,
-    pub(crate) final_releases: u64,
-    pub(crate) generation_replacements: u64,
-}
-
-impl Q35InterruptCounters {
-    const fn new() -> Self {
-        Self {
-            physical_entries: AtomicU64::new(0),
-            exact_deliveries: AtomicU64::new(0),
-            pending_deliveries: AtomicU64::new(0),
-            acknowledgements: AtomicU64::new(0),
-            stale_orphans: AtomicU64::new(0),
-            route_masks: AtomicU64::new(0),
-            route_unmasks: AtomicU64::new(0),
-            final_releases: AtomicU64::new(0),
-            generation_replacements: AtomicU64::new(0),
-        }
-    }
-
-    fn increment(counter: &AtomicU64) {
-        let _ = counter.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |value| {
-            Some(value.saturating_add(1))
-        });
     }
 }
 
@@ -447,7 +337,6 @@ pub(crate) struct Q35InterruptPlatform {
     domain: u64,
     controller: &'static dyn Q35InterruptController,
     source: IrqSpinMutex<Q35SourceState>,
-    counters: Q35InterruptCounters,
 }
 
 impl Q35InterruptPlatform {
@@ -470,28 +359,16 @@ impl Q35InterruptPlatform {
             domain: mint_platform_domain(),
             controller,
             source: IrqSpinMutex::new(Q35SourceState::new()),
-            counters: Q35InterruptCounters::new(),
         })
     }
 
     pub(crate) fn snapshot_delivery(&self) -> Q35DeliverySnapshot {
         let mut source = self.source.lock();
-        if source.terminal_freeze.is_some() {
-            // A terminal-masked vector has no live generation snapshot. It
-            // still receives the ordinary bounded EOI-only disposition, but
-            // it is deliberately outside the terminal freeze's immutable accounting
-            // snapshot: adding it to physical/orphan totals after Masking
-            // would violate E0's required physical == exact relation.
-            return Q35DeliverySnapshot::Orphan;
-        }
-        Q35InterruptCounters::increment(&self.counters.physical_entries);
         match source.lifecycle.state() {
             IoApicRouteState::LiveUnmasked { generation } => {
                 if !begin_handler(&mut source, generation) {
-                    Q35InterruptCounters::increment(&self.counters.stale_orphans);
                     return Q35DeliverySnapshot::Orphan;
                 }
-                Q35InterruptCounters::increment(&self.counters.exact_deliveries);
                 Q35DeliverySnapshot::Live {
                     delivery: InterruptDelivery {
                         binding: InterruptBinding::new_private(
@@ -506,13 +383,11 @@ impl Q35InterruptPlatform {
             IoApicRouteState::Retiring { generation }
             | IoApicRouteState::RetiringMasked { generation } => {
                 if !begin_handler(&mut source, generation) {
-                    Q35InterruptCounters::increment(&self.counters.stale_orphans);
                     return Q35DeliverySnapshot::Orphan;
                 }
                 Q35DeliverySnapshot::Retiring { generation }
             }
             _ => {
-                Q35InterruptCounters::increment(&self.counters.stale_orphans);
                 // The shared fixed entry cannot be masked after dropping the
                 // slot guard: a replacement generation could commit in that
                 // window. With no exact binding snapshot, bounded EOI-only
@@ -524,12 +399,6 @@ impl Q35InterruptPlatform {
 
     pub(crate) fn record_pending_delivery(&self, generation: u64) {
         let source = self.source.lock();
-        assert!(
-            source.terminal_freeze.is_none()
-                || source
-                    .terminal_freeze
-                    .is_some_and(|state| state.generation() == generation)
-        );
         assert!(source.in_handler != 0 && source.in_handler_generation == generation);
         assert!(matches!(
             source.lifecycle.state(),
@@ -538,7 +407,6 @@ impl Q35InterruptPlatform {
                 | IoApicRouteState::RetiringMasked { generation: live }
                 if live == generation
         ));
-        Q35InterruptCounters::increment(&self.counters.pending_deliveries);
     }
 
     fn begin_retirement_exact(&self, binding: InterruptBinding) -> Result<(), Q35ControllerError> {
@@ -565,271 +433,6 @@ impl Q35InterruptPlatform {
             }
         };
         let _ = began_retirement;
-        Ok(())
-    }
-
-    fn counter_snapshot_locked(&self) -> Q35InterruptCounterSnapshot {
-        Q35InterruptCounterSnapshot {
-            physical_entries: self.counters.physical_entries.load(Ordering::Relaxed),
-            exact_deliveries: self.counters.exact_deliveries.load(Ordering::Relaxed),
-            pending_deliveries: self.counters.pending_deliveries.load(Ordering::Relaxed),
-            acknowledgements: self.counters.acknowledgements.load(Ordering::Relaxed),
-            stale_orphans: self.counters.stale_orphans.load(Ordering::Relaxed),
-            route_masks: self.counters.route_masks.load(Ordering::Relaxed),
-            route_unmasks: self.counters.route_unmasks.load(Ordering::Relaxed),
-            final_releases: self.counters.final_releases.load(Ordering::Relaxed),
-            generation_replacements: self
-                .counters
-                .generation_replacements
-                .load(Ordering::Relaxed),
-        }
-    }
-
-    /// The terminal-only U2 freeze of the former selector 31. This is not U2 retirement or
-    /// release: it masks the exact current route and serializes every live
-    /// accounting source before replaying the saved U1 delivery.
-    #[cfg(test)]
-    pub(crate) fn freeze_dw1e_terminal(
-        &self,
-        stale_u1: InterruptDelivery,
-        current_u2: InterruptBinding,
-        terminal_quiescent: impl Fn() -> bool,
-        replay: impl FnOnce(InterruptDelivery) -> Result<(), ()>,
-    ) -> Result<Q35TerminalFreeze, Q35ControllerError> {
-        let stale_binding = stale_u1.binding_for_evidence();
-        validate_binding(self.domain, stale_binding)?;
-        validate_binding(self.domain, current_u2)?;
-        if stale_binding.generation() >= current_u2.generation() {
-            return Err(Q35ControllerError::RouteDrift);
-        }
-
-        let generation = current_u2.generation();
-        let current_cpu_is_bsp = self.controller.current_cpu_is_bsp()?;
-        let (needs_mask, request) = {
-            let mut source = self.source.lock();
-            match source.terminal_freeze {
-                None => {
-                    if !matches!(
-                        source.lifecycle.state(),
-                        IoApicRouteState::LiveUnmasked { generation: live }
-                            if live == generation
-                    ) {
-                        return Err(Q35ControllerError::RouteDrift);
-                    }
-                    source.terminal_snapshot = None;
-                    let request_generation = source.next_request_generation;
-                    if request_generation == 0 {
-                        return Err(Q35ControllerError::RouteDrift);
-                    }
-                    source.next_request_generation = request_generation.checked_add(1).unwrap_or(0);
-                    let request = Q35BspCheckRequest::new(
-                        current_u2.source(),
-                        0x30,
-                        generation,
-                        request_generation,
-                    );
-                    source.terminal_request = Some(request);
-                    source.terminal_request_published = false;
-                    source.terminal_freeze = Some(Q35TerminalFreezeState::Masking(generation));
-                    (true, request)
-                }
-                Some(Q35TerminalFreezeState::Masked(current)) if current == generation => {
-                    // CPU0 has consumed any prior remote wake by reaching this
-                    // safe point. A later exact ack on another carrier may
-                    // publish the still-pending request again.
-                    if current_cpu_is_bsp {
-                        source.terminal_request_published = false;
-                    }
-                    (
-                        false,
-                        source
-                            .terminal_request
-                            .ok_or(Q35ControllerError::RouteDrift)?,
-                    )
-                }
-                Some(Q35TerminalFreezeState::Complete(current)) if current == generation => {
-                    return source
-                        .terminal_snapshot
-                        .map(Q35TerminalFreeze::Complete)
-                        .ok_or(Q35ControllerError::RouteDrift);
-                }
-                Some(state) if state.generation() == generation => {
-                    return Ok(Q35TerminalFreeze::Deferred);
-                }
-                Some(_) => return Err(Q35ControllerError::RouteDrift),
-            }
-        };
-
-        if needs_mask {
-            self.controller.mask_and_verify()?;
-            Q35InterruptCounters::increment(&self.counters.route_masks);
-            let mut source = self.source.lock();
-            if source.terminal_freeze != Some(Q35TerminalFreezeState::Masking(generation))
-                || !matches!(
-                    source.lifecycle.state(),
-                    IoApicRouteState::LiveUnmasked { generation: live }
-                        if live == generation
-                )
-            {
-                return Err(Q35ControllerError::RouteDrift);
-            }
-            source.terminal_freeze = Some(Q35TerminalFreezeState::Masked(generation));
-        }
-
-        let mut quiescent = false;
-        for _ in 0..DELIVERY_STATUS_POLL_LIMIT {
-            let delivery_idle = self.controller.delivery_status_idle()?;
-            let handler_idle = self.source.lock().in_handler == 0;
-            if delivery_idle && handler_idle {
-                quiescent = true;
-                break;
-            }
-            core::hint::spin_loop();
-        }
-        if !quiescent {
-            self.request_terminal_retry(request)?;
-            return Ok(Q35TerminalFreeze::Deferred);
-        }
-        // This runs without the source guard. A pending or AckPrepared typed
-        // Interrupt is allowed to complete its exact pre-Masking ack while
-        // the route stays masked; do not materialize a partial U2 leg.
-        if !terminal_quiescent() {
-            self.request_terminal_retry(request)?;
-            return Ok(Q35TerminalFreeze::Deferred);
-        }
-
-        let ready_to_check = {
-            let mut source = self.source.lock();
-            if source.terminal_freeze != Some(Q35TerminalFreezeState::Masked(generation))
-                || source.in_handler != 0
-                || !matches!(
-                    source.lifecycle.state(),
-                    IoApicRouteState::LiveUnmasked { generation: live }
-                        if live == generation
-                )
-            {
-                false
-            } else if source.terminal_request != Some(request) {
-                return Err(Q35ControllerError::RouteDrift);
-            } else {
-                source.terminal_freeze = Some(Q35TerminalFreezeState::Checking(generation));
-                true
-            }
-        };
-        if !ready_to_check {
-            self.request_terminal_retry(request)?;
-            return Ok(Q35TerminalFreeze::Deferred);
-        }
-        if request.source != Q35_COM2_SOURCE
-            || request.vector != 0x30
-            || request.platform_generation != current_u2.generation()
-            || request.request_generation == 0
-        {
-            return Err(Q35ControllerError::RouteDrift);
-        }
-        if self.controller.revalidate_masked_idle().is_err() {
-            self.restore_terminal_masked(generation);
-            self.request_terminal_retry(request)?;
-            return Ok(Q35TerminalFreeze::Deferred);
-        }
-        if !self.controller.current_cpu_is_bsp()? {
-            self.restore_terminal_masked(generation);
-            self.request_terminal_retry(request)?;
-            return Ok(Q35TerminalFreeze::Deferred);
-        }
-        if !self.controller.bsp_vector_clear()? {
-            self.restore_terminal_masked(generation);
-            self.request_terminal_retry(request)?;
-            return Ok(Q35TerminalFreeze::Deferred);
-        }
-        if self.controller.revalidate_masked_idle().is_err() {
-            self.restore_terminal_masked(generation);
-            self.request_terminal_retry(request)?;
-            return Ok(Q35TerminalFreeze::Deferred);
-        }
-        let ready_to_replay = {
-            let mut source = self.source.lock();
-            if source.terminal_freeze != Some(Q35TerminalFreezeState::Checking(generation))
-                || source.in_handler != 0
-                || source.terminal_request != Some(request)
-                || !matches!(
-                    source.lifecycle.state(),
-                    IoApicRouteState::LiveUnmasked { generation: live }
-                        if live == generation
-                )
-            {
-                false
-            } else {
-                source.terminal_freeze = Some(Q35TerminalFreezeState::Replaying(generation));
-                true
-            }
-        };
-        if !ready_to_replay {
-            self.request_terminal_retry(request)?;
-            return Ok(Q35TerminalFreeze::Deferred);
-        }
-        replay(stale_u1).map_err(|()| Q35ControllerError::RouteDrift)?;
-        Q35InterruptCounters::increment(&self.counters.stale_orphans);
-        let mut source = self.source.lock();
-        if source.terminal_freeze != Some(Q35TerminalFreezeState::Replaying(generation))
-            || source.terminal_request != Some(request)
-        {
-            return Err(Q35ControllerError::RouteDrift);
-        }
-        source.terminal_request = None;
-        source.terminal_request_published = false;
-        let snapshot = self.counter_snapshot_locked();
-        source.terminal_snapshot = Some(snapshot);
-        source.terminal_freeze = Some(Q35TerminalFreezeState::Complete(generation));
-        Ok(Q35TerminalFreeze::Complete(snapshot))
-    }
-
-    #[cfg(test)]
-    fn restore_terminal_masked(&self, generation: u64) {
-        let mut source = self.source.lock();
-        if source.terminal_freeze == Some(Q35TerminalFreezeState::Checking(generation)) {
-            source.terminal_freeze = Some(Q35TerminalFreezeState::Masked(generation));
-        }
-    }
-
-    fn request_terminal_retry(
-        &self,
-        request: Q35BspCheckRequest,
-    ) -> Result<(), Q35ControllerError> {
-        // CPU0 already owns an ordinary durable safe-point retry. Do not mark
-        // the remote notification as consumed there: a later exact ack may
-        // complete on another carrier and must still be able to wake CPU0.
-        if self.controller.current_cpu_is_bsp()? {
-            return Ok(());
-        }
-        let publish = {
-            let mut source = self.source.lock();
-            if source.terminal_request != Some(request)
-                || source.terminal_freeze.is_none()
-                || matches!(
-                    source.terminal_freeze,
-                    Some(Q35TerminalFreezeState::Complete(_))
-                )
-            {
-                return Err(Q35ControllerError::RouteDrift);
-            }
-            if source.terminal_request_published {
-                false
-            } else {
-                source.terminal_request_published = true;
-                true
-            }
-        };
-        if !publish {
-            return Ok(());
-        }
-        if let Err(error) = self.controller.request_terminal_bsp_check(request) {
-            let mut source = self.source.lock();
-            if source.terminal_request == Some(request) {
-                source.terminal_request_published = false;
-            }
-            return Err(error);
-        }
         Ok(())
     }
 
@@ -885,7 +488,6 @@ impl Q35InterruptPlatform {
             IoApicRouteState::Retiring { .. }
         ) {
             self.controller.mask_and_verify()?;
-            Q35InterruptCounters::increment(&self.counters.route_masks);
             let mut source = self.source.lock();
             source
                 .lifecycle
@@ -1035,7 +637,6 @@ impl Q35InterruptPlatform {
             .lifecycle
             .release(binding.generation())
             .map_err(|_| Q35ControllerError::RouteDrift)?;
-        Q35InterruptCounters::increment(&self.counters.final_releases);
         Ok(true)
     }
 }
@@ -1069,9 +670,6 @@ impl InterruptPlatform for Q35InterruptPlatform {
         }
         let generation = {
             let mut state = self.source.lock();
-            if state.terminal_freeze.is_some() {
-                return Err(InterruptPlatformError::SourceInUse);
-            }
             let generation = state.lifecycle.reserve().map_err(|error| match error {
                 crate::arch::x86_64::acpi::IoApicRouteTransitionError::Busy => {
                     InterruptPlatformError::SourceInUse
@@ -1091,10 +689,6 @@ impl InterruptPlatform for Q35InterruptPlatform {
                 .release(generation)
                 .expect("failed q35 reserve reprobe rolls back its exact generation");
             return Err(InterruptPlatformError::BadState);
-        }
-        Q35InterruptCounters::increment(&self.counters.route_masks);
-        if generation > 1 {
-            Q35InterruptCounters::increment(&self.counters.generation_replacements);
         }
         let binding = InterruptBinding::new_private(self.domain, source, generation);
         Ok(InterruptSourceReservation { binding })
@@ -1134,7 +728,6 @@ impl InterruptPlatform for Q35InterruptPlatform {
         self.controller
             .program_and_verify(false)
             .expect("validated q35 route must commit at the no-fail publication point");
-        Q35InterruptCounters::increment(&self.counters.route_unmasks);
         reservation.binding
     }
 
@@ -1153,7 +746,6 @@ impl InterruptPlatform for Q35InterruptPlatform {
         self.controller
             .mask_and_verify()
             .expect("owned q35 route mask/readback is no-fail");
-        Q35InterruptCounters::increment(&self.counters.route_masks);
         if matches!(
             self.source.lock().lifecycle.state(),
             IoApicRouteState::Retiring { .. }
@@ -1172,9 +764,6 @@ impl InterruptPlatform for Q35InterruptPlatform {
     ) -> Result<InterruptPlatformAck, InterruptPlatformError> {
         validate_binding(self.domain, binding).map_err(|_| InterruptPlatformError::StaleBinding)?;
         let source = self.source.lock();
-        if !terminal_ack_permitted(&source, binding.generation()) {
-            return Err(InterruptPlatformError::BadState);
-        }
         match source.lifecycle.state() {
             IoApicRouteState::LiveUnmasked { generation } if generation == binding.generation() => {
                 Ok(InterruptPlatformAck { binding })
@@ -1188,7 +777,6 @@ impl InterruptPlatform for Q35InterruptPlatform {
         validate_binding(self.domain, ack.binding)
             .expect("prepared q35 acknowledgement retains exact domain/source");
         let source = self.source.lock();
-        assert!(terminal_ack_permitted(&source, ack.binding.generation()));
         assert!(matches!(
             source.lifecycle.state(),
             IoApicRouteState::LiveUnmasked { generation }
@@ -1199,21 +787,12 @@ impl InterruptPlatform for Q35InterruptPlatform {
     fn record_userspace_ack(&self, binding: InterruptBinding) {
         validate_binding(self.domain, binding)
             .expect("completed q35 acknowledgement retains exact domain/source");
-        let retry = {
-            let source = self.source.lock();
-            assert!(terminal_ack_permitted(&source, binding.generation()));
-            assert!(matches!(
-                source.lifecycle.state(),
-                IoApicRouteState::LiveUnmasked { generation }
-                    if generation == binding.generation()
-            ));
-            Q35InterruptCounters::increment(&self.counters.acknowledgements);
-            source.terminal_request
-        };
-        if let Some(request) = retry {
-            self.request_terminal_retry(request)
-                .expect("exact masked terminal acknowledgement must retain retry authority");
-        }
+        let source = self.source.lock();
+        assert!(matches!(
+            source.lifecycle.state(),
+            IoApicRouteState::LiveUnmasked { generation }
+                if generation == binding.generation()
+        ));
     }
 
     fn begin_retirement(&self, binding: InterruptBinding) {
@@ -1298,7 +877,7 @@ mod tests {
 
     use super::super::interrupt::InterruptRetirement;
     use super::*;
-    use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64};
+    use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
     use std::sync::Barrier;
 
     struct FakeController {
@@ -1387,15 +966,6 @@ mod tests {
             Ok(())
         }
 
-        fn request_terminal_bsp_check(
-            &self,
-            request: Q35BspCheckRequest,
-        ) -> Result<(), Q35ControllerError> {
-            *self.last_request.lock() = Some(request);
-            self.requests.fetch_add(1, Ordering::Relaxed);
-            Ok(())
-        }
-
         fn complete_bsp_check(
             &self,
             request: Q35BspCheckRequest,
@@ -1405,13 +975,10 @@ mod tests {
     }
 
     static FAKE: FakeController = FakeController::new();
-    static FAKE_TERMINAL: FakeController = FakeController::new();
     static FAKE_PENDING_RETIRE: FakeController = FakeController::new();
-    static FAKE_TERMINAL_MIGRATION: FakeController = FakeController::new();
     static FAKE_POST_EOI_RETRY: FakeController = FakeController::new();
     static FAKE_REMOTE_RETRY: FakeController = FakeController::new();
     static FAKE_RETIREMENT_BOUNDARY: FakeController = FakeController::new();
-    static FAKE_TERMINAL_PENDING: FakeController = FakeController::new();
 
     struct PublishingRaceController {
         controller: FakeController,
@@ -1468,13 +1035,6 @@ mod tests {
             self.controller.notify_bsp_check(request)
         }
 
-        fn request_terminal_bsp_check(
-            &self,
-            request: Q35BspCheckRequest,
-        ) -> Result<(), Q35ControllerError> {
-            self.controller.request_terminal_bsp_check(request)
-        }
-
         fn complete_bsp_check(
             &self,
             request: Q35BspCheckRequest,
@@ -1484,84 +1044,6 @@ mod tests {
     }
 
     static PUBLISHING_RACE: PublishingRaceController = PublishingRaceController::new();
-
-    struct InterleavedFreezeController {
-        controller: FakeController,
-        armed: AtomicBool,
-        waited: AtomicBool,
-        freeze_entered: Barrier,
-        allow_idle_read: Barrier,
-    }
-
-    impl InterleavedFreezeController {
-        const fn new() -> Self {
-            Self {
-                controller: FakeController::new(),
-                armed: AtomicBool::new(false),
-                waited: AtomicBool::new(false),
-                freeze_entered: Barrier::new(2),
-                allow_idle_read: Barrier::new(2),
-            }
-        }
-    }
-
-    impl Q35InterruptController for InterleavedFreezeController {
-        fn route(&self) -> PlatformIrqRoute {
-            self.controller.route()
-        }
-
-        fn program_and_verify(&self, masked: bool) -> Result<(), Q35ControllerError> {
-            self.controller.program_and_verify(masked)
-        }
-
-        fn mask_and_verify(&self) -> Result<(), Q35ControllerError> {
-            self.controller.mask_and_verify()
-        }
-
-        fn delivery_status_idle(&self) -> Result<bool, Q35ControllerError> {
-            if self.armed.load(Ordering::Acquire) && !self.waited.swap(true, Ordering::AcqRel) {
-                self.freeze_entered.wait();
-                self.allow_idle_read.wait();
-            }
-            self.controller.delivery_status_idle()
-        }
-
-        fn revalidate_masked_idle(&self) -> Result<(), Q35ControllerError> {
-            self.controller.revalidate_masked_idle()
-        }
-
-        fn bsp_vector_clear(&self) -> Result<bool, Q35ControllerError> {
-            self.controller.bsp_vector_clear()
-        }
-
-        fn current_cpu_is_bsp(&self) -> Result<bool, Q35ControllerError> {
-            self.controller.current_cpu_is_bsp()
-        }
-
-        fn publish_bsp_check(&self, request: Q35BspCheckRequest) -> Result<(), Q35ControllerError> {
-            self.controller.publish_bsp_check(request)
-        }
-
-        fn notify_bsp_check(&self, request: Q35BspCheckRequest) -> Result<(), Q35ControllerError> {
-            self.controller.notify_bsp_check(request)
-        }
-
-        fn request_terminal_bsp_check(
-            &self,
-            request: Q35BspCheckRequest,
-        ) -> Result<(), Q35ControllerError> {
-            self.controller.request_terminal_bsp_check(request)
-        }
-
-        fn complete_bsp_check(
-            &self,
-            request: Q35BspCheckRequest,
-        ) -> Result<(), Q35ControllerError> {
-            self.controller.complete_bsp_check(request)
-        }
-    }
-
-    static INTERLEAVED_FREEZE: InterleavedFreezeController = InterleavedFreezeController::new();
 
     // Full controller/finalizer fault injection is exercised through the
     // state-machine tests in the adjacent Interrupt suite. Keep this module's
@@ -1628,8 +1110,15 @@ mod tests {
             std::boxed::Box::leak(std::boxed::Box::new(FakeController::new()));
         let platform = Q35InterruptPlatform::new(controller).unwrap();
 
+        let route_before = controller.route_bits.load(Ordering::Acquire);
         assert_eq!(platform.snapshot_delivery(), Q35DeliverySnapshot::Orphan);
-        assert_eq!(platform.counters.route_masks.load(Ordering::Acquire), 0);
+        // The orphan is EOI-only: no route write, no lifecycle step, no handler.
+        assert_eq!(controller.route_bits.load(Ordering::Acquire), route_before);
+        assert_eq!(
+            platform.source.lock().lifecycle.state(),
+            IoApicRouteState::Vacant
+        );
+        assert_eq!(platform.source.lock().in_handler, 0);
         let replacement = platform.reserve_source(Q35_COM2_SOURCE).unwrap();
         platform.commit_source(replacement);
         assert_eq!(
@@ -1740,9 +1229,12 @@ mod tests {
         };
         let ack = platform.acknowledge_source(binding).unwrap();
         platform.complete_ack(ack, InterruptAckOutcome::PendingAfterRace);
-        assert_eq!(platform.counter_snapshot_locked().acknowledgements, 0);
         platform.record_userspace_ack(binding);
-        assert_eq!(platform.counter_snapshot_locked().acknowledgements, 1);
+        // The acknowledged generation stays live and unmasked.
+        assert_eq!(
+            platform.source.lock().lifecycle.state(),
+            IoApicRouteState::LiveUnmasked { generation }
+        );
         assert_eq!(
             FAKE.route_bits.load(Ordering::Acquire) & u64::from(IOAPIC_REDIR_MASK),
             0
@@ -1821,15 +1313,6 @@ mod tests {
         );
 
         assert_eq!(platform.snapshot_delivery(), Q35DeliverySnapshot::Orphan);
-        platform
-            .counters
-            .pending_deliveries
-            .store(u64::MAX, Ordering::Relaxed);
-        Q35InterruptCounters::increment(&platform.counters.pending_deliveries);
-        assert_eq!(
-            platform.counters.pending_deliveries.load(Ordering::Relaxed),
-            u64::MAX
-        );
     }
 
     #[test]
@@ -1943,6 +1426,8 @@ mod tests {
             IoApicRouteState::RetiringMasked { generation: retiring }
                 if retiring == generation
         ));
+        // The snapshotted handler of the retiring generation may still record
+        // its delivery as pending; its completion then lets retirement finish.
         platform.record_pending_delivery(generation);
         platform.complete_handler(generation);
         assert_eq!(
@@ -1950,310 +1435,9 @@ mod tests {
             InterruptRetirement::Complete
         );
         assert_eq!(
-            platform.counters.pending_deliveries.load(Ordering::Acquire),
-            1
+            platform.source.lock().lifecycle.state(),
+            IoApicRouteState::Vacant
         );
-    }
-
-    #[test]
-    fn selector_terminal_freeze_masks_u2_and_returns_one_stable_snapshot() {
-        let platform = Q35InterruptPlatform::new(&FAKE_TERMINAL).unwrap();
-
-        let reservation1 = platform.reserve_source(Q35_COM2_SOURCE).unwrap();
-        let binding1 = reservation1.binding;
-        platform.commit_source(reservation1);
-        let Q35DeliverySnapshot::Live {
-            delivery: saved_u1,
-            generation,
-        } = platform.snapshot_delivery()
-        else {
-            panic!("U1 did not produce the saved real delivery");
-        };
-        platform.complete_handler(generation);
-        assert_eq!(
-            platform.retire_source(binding1),
-            InterruptRetirement::Complete
-        );
-
-        let reservation2 = platform.reserve_source(Q35_COM2_SOURCE).unwrap();
-        let binding2 = reservation2.binding;
-        platform.commit_source(reservation2);
-        let Q35TerminalFreeze::Complete(snapshot) = platform
-            .freeze_dw1e_terminal(
-                saved_u1,
-                binding2,
-                || true,
-                |replayed| (replayed == saved_u1).then_some(()).ok_or(()),
-            )
-            .unwrap()
-        else {
-            panic!("BSP terminal freeze unexpectedly deferred");
-        };
-        assert_eq!(snapshot.physical_entries, 1);
-        assert_eq!(snapshot.exact_deliveries, 1);
-        assert_eq!(snapshot.stale_orphans, 1);
-        assert_eq!(snapshot.route_masks, 4);
-        assert_eq!(snapshot.route_unmasks, 2);
-        assert_eq!(snapshot.final_releases, 1);
-        assert_eq!(snapshot.generation_replacements, 1);
-
-        assert_eq!(platform.snapshot_delivery(), Q35DeliverySnapshot::Orphan);
-        let after_terminal_orphan = platform.counter_snapshot_locked();
-        assert_eq!(after_terminal_orphan, snapshot);
-        let Q35TerminalFreeze::Complete(retried) = platform
-            .freeze_dw1e_terminal(
-                saved_u1,
-                binding2,
-                || true,
-                |_| panic!("terminal replay repeated"),
-            )
-            .unwrap()
-        else {
-            panic!("completed terminal freeze unexpectedly deferred");
-        };
-        assert_eq!(retried, snapshot);
-        assert!(matches!(
-            platform.reserve_source(Q35_COM2_SOURCE),
-            Err(InterruptPlatformError::SourceInUse)
-        ));
-        assert!(matches!(
-            platform.acknowledge_source(binding2),
-            Err(InterruptPlatformError::BadState)
-        ));
-    }
-
-    #[test]
-    fn terminal_freeze_allows_a_pre_freeze_handler_to_complete() {
-        let platform = Q35InterruptPlatform::new(&INTERLEAVED_FREEZE).unwrap();
-
-        let reservation1 = platform.reserve_source(Q35_COM2_SOURCE).unwrap();
-        let binding1 = reservation1.binding;
-        platform.commit_source(reservation1);
-        let Q35DeliverySnapshot::Live {
-            delivery: saved_u1,
-            generation: generation1,
-        } = platform.snapshot_delivery()
-        else {
-            panic!("U1 did not produce the saved real delivery");
-        };
-        platform.complete_handler(generation1);
-        assert_eq!(
-            platform.retire_source(binding1),
-            InterruptRetirement::Complete
-        );
-
-        let reservation2 = platform.reserve_source(Q35_COM2_SOURCE).unwrap();
-        let binding2 = reservation2.binding;
-        platform.commit_source(reservation2);
-        let Q35DeliverySnapshot::Live {
-            generation: generation2,
-            ..
-        } = platform.snapshot_delivery()
-        else {
-            panic!("U2 did not enter its handler before terminal freeze");
-        };
-        INTERLEAVED_FREEZE.armed.store(true, Ordering::Release);
-
-        let snapshot = std::thread::scope(|scope| {
-            let freeze = scope.spawn(|| {
-                platform.freeze_dw1e_terminal(
-                    saved_u1,
-                    binding2,
-                    || true,
-                    |replayed| (replayed == saved_u1).then_some(()).ok_or(()),
-                )
-            });
-            INTERLEAVED_FREEZE.freeze_entered.wait();
-            // This vector arrives after the terminal freeze has reached
-            // Masking but before the pre-freeze handler finishes. It must be
-            // EOI-only, not an extra accounting entry.
-            assert_eq!(platform.snapshot_delivery(), Q35DeliverySnapshot::Orphan);
-            platform.record_pending_delivery(generation2);
-            platform.complete_handler(generation2);
-            INTERLEAVED_FREEZE.allow_idle_read.wait();
-            let Q35TerminalFreeze::Complete(snapshot) = freeze.join().unwrap().unwrap() else {
-                panic!("interleaved BSP terminal freeze unexpectedly deferred");
-            };
-            snapshot
-        });
-
-        assert_eq!(snapshot.physical_entries, 2);
-        assert_eq!(snapshot.exact_deliveries, 2);
-        assert_eq!(snapshot.pending_deliveries, 1);
-        assert_eq!(snapshot.stale_orphans, 1);
-        assert_eq!(platform.counter_snapshot_locked(), snapshot);
-        assert_eq!(platform.snapshot_delivery(), Q35DeliverySnapshot::Orphan);
-        assert_eq!(platform.counter_snapshot_locked(), snapshot);
-    }
-
-    #[test]
-    fn terminal_freeze_defers_for_pending_u2_then_allows_the_exact_masked_ack() {
-        let platform = Q35InterruptPlatform::new(&FAKE_TERMINAL_PENDING).unwrap();
-        let reservation1 = platform.reserve_source(Q35_COM2_SOURCE).unwrap();
-        let binding1 = reservation1.binding;
-        platform.commit_source(reservation1);
-        let Q35DeliverySnapshot::Live {
-            delivery: saved_u1,
-            generation: generation1,
-        } = platform.snapshot_delivery()
-        else {
-            panic!("U1 did not produce the saved real delivery");
-        };
-        platform.complete_handler(generation1);
-        assert_eq!(
-            platform.retire_source(binding1),
-            InterruptRetirement::Complete
-        );
-
-        let reservation2 = platform.reserve_source(Q35_COM2_SOURCE).unwrap();
-        let binding2 = reservation2.binding;
-        platform.commit_source(reservation2);
-        let Q35DeliverySnapshot::Live {
-            generation: generation2,
-            ..
-        } = platform.snapshot_delivery()
-        else {
-            panic!("U2 did not enter its exact pending state");
-        };
-        platform.complete_handler(generation2);
-
-        let replayed = AtomicU32::new(0);
-        assert_eq!(
-            platform
-                .freeze_dw1e_terminal(
-                    saved_u1,
-                    binding2,
-                    || false,
-                    |_| {
-                        replayed.fetch_add(1, Ordering::AcqRel);
-                        Ok(())
-                    },
-                )
-                .unwrap(),
-            Q35TerminalFreeze::Deferred
-        );
-        assert_eq!(replayed.load(Ordering::Acquire), 0);
-        // CPU0 owns the durable masked claim and does not self-notify merely
-        // because U2 still needs its exact acknowledgement.
-        assert_eq!(FAKE_TERMINAL_PENDING.requests.load(Ordering::Acquire), 0);
-
-        // A remote carrier may publish one wake, which CPU0 consumes at its
-        // safe point while typed U2 is still pending. The later exact ack must
-        // publish again rather than stranding the terminal claim behind the
-        // already-consumed notification.
-        FAKE_TERMINAL_PENDING
-            .current_bsp
-            .store(false, Ordering::Release);
-        assert_eq!(
-            platform
-                .freeze_dw1e_terminal(saved_u1, binding2, || false, |_| Ok(()))
-                .unwrap(),
-            Q35TerminalFreeze::Deferred
-        );
-        assert_eq!(FAKE_TERMINAL_PENDING.requests.load(Ordering::Acquire), 1);
-        FAKE_TERMINAL_PENDING
-            .current_bsp
-            .store(true, Ordering::Release);
-        assert_eq!(
-            platform
-                .freeze_dw1e_terminal(saved_u1, binding2, || false, |_| Ok(()))
-                .unwrap(),
-            Q35TerminalFreeze::Deferred
-        );
-        assert_eq!(FAKE_TERMINAL_PENDING.requests.load(Ordering::Acquire), 1);
-
-        FAKE_TERMINAL_PENDING
-            .current_bsp
-            .store(false, Ordering::Release);
-        let ack = platform.acknowledge_source(binding2).unwrap();
-        platform.complete_ack(ack, InterruptAckOutcome::Armed);
-        platform.record_userspace_ack(binding2);
-        assert_eq!(FAKE_TERMINAL_PENDING.requests.load(Ordering::Acquire), 2);
-        FAKE_TERMINAL_PENDING
-            .current_bsp
-            .store(true, Ordering::Release);
-
-        let Q35TerminalFreeze::Complete(snapshot) = platform
-            .freeze_dw1e_terminal(
-                saved_u1,
-                binding2,
-                || true,
-                |_| {
-                    replayed.fetch_add(1, Ordering::AcqRel);
-                    Ok(())
-                },
-            )
-            .unwrap()
-        else {
-            panic!("terminal freeze did not retry after the exact masked ack");
-        };
-        assert_eq!(replayed.load(Ordering::Acquire), 1);
-        assert_eq!(snapshot.acknowledgements, 1);
-        assert_eq!(FAKE_TERMINAL_PENDING.requests.load(Ordering::Acquire), 2);
-    }
-
-    #[test]
-    fn off_bsp_terminal_claim_defers_then_completes_after_cpu0_migration() {
-        let platform = Q35InterruptPlatform::new(&FAKE_TERMINAL_MIGRATION).unwrap();
-        let reservation1 = platform.reserve_source(Q35_COM2_SOURCE).unwrap();
-        let binding1 = reservation1.binding;
-        platform.commit_source(reservation1);
-        let Q35DeliverySnapshot::Live {
-            delivery: saved_u1,
-            generation: generation1,
-        } = platform.snapshot_delivery()
-        else {
-            panic!("U1 did not produce the saved real delivery");
-        };
-        platform.complete_handler(generation1);
-        assert_eq!(
-            platform.retire_source(binding1),
-            InterruptRetirement::Complete
-        );
-        let reservation2 = platform.reserve_source(Q35_COM2_SOURCE).unwrap();
-        let binding2 = reservation2.binding;
-        platform.commit_source(reservation2);
-
-        let replayed = AtomicU32::new(0);
-        FAKE_TERMINAL_MIGRATION
-            .current_bsp
-            .store(false, Ordering::Release);
-        assert_eq!(
-            platform
-                .freeze_dw1e_terminal(
-                    saved_u1,
-                    binding2,
-                    || true,
-                    |_| {
-                        replayed.fetch_add(1, Ordering::AcqRel);
-                        Ok(())
-                    }
-                )
-                .unwrap(),
-            Q35TerminalFreeze::Deferred
-        );
-        assert_eq!(replayed.load(Ordering::Acquire), 0);
-        assert_eq!(FAKE_TERMINAL_MIGRATION.requests.load(Ordering::Acquire), 1);
-
-        FAKE_TERMINAL_MIGRATION
-            .current_bsp
-            .store(true, Ordering::Release);
-        let Q35TerminalFreeze::Complete(snapshot) = platform
-            .freeze_dw1e_terminal(
-                saved_u1,
-                binding2,
-                || true,
-                |_| {
-                    replayed.fetch_add(1, Ordering::AcqRel);
-                    Ok(())
-                },
-            )
-            .unwrap()
-        else {
-            panic!("CPU0 retry did not complete the exact frozen generation");
-        };
-        assert_eq!(replayed.load(Ordering::Acquire), 1);
-        assert_eq!(snapshot.route_masks, 4);
-        assert_eq!(snapshot.stale_orphans, 1);
+        assert_eq!(platform.source.lock().in_handler, 0);
     }
 }

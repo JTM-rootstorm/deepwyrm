@@ -562,24 +562,6 @@ pub(crate) fn notify_q35_bsp_retirement_check(
         .map_err(|_| LiveTimeError::IpiTransport)
 }
 
-/// Terminal freeze is not Interrupt retirement. Its
-/// exact state remains in the q35 source/evidence authorities; e1 is only a
-/// remote wake and never occupies the retirement carrier.
-#[cfg(deepwyrm_dw1e_platform)]
-pub(crate) fn request_q35_bsp_terminal_check(
-    _request: crate::device::Q35BspCheckRequest,
-) -> Result<(), LiveTimeError> {
-    if installed_current_cpu_index()? == CpuIndex::BOOTSTRAP {
-        return Ok(());
-    }
-    crate::arch::x86_64::idle::publish_bsp_service_wake().map_err(|_| LiveTimeError::Faulted)?;
-    let bsp = LOCAL_APIC_SLOTS[CpuIndex::BOOTSTRAP.index()]
-        .identity()
-        .ok_or(LiveTimeError::ApicAccess)?;
-    send_live_ipi(bsp.local_apic_id, LiveIpiVector::Rendezvous)
-        .map_err(|_| LiveTimeError::IpiTransport)
-}
-
 #[cfg(deepwyrm_dw1e_platform)]
 pub(crate) fn pending_q35_bsp_retirement_check()
 -> Result<Option<crate::device::Q35BspCheckRequest>, LiveTimeError> {
