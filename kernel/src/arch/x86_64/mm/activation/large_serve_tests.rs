@@ -1,6 +1,8 @@
 //! DW2 §18.4 step 3: the 2 MiB serve's decision and decision 7's clip, as
-//! tables of cases. The live serve that acts on the decision (commit,
-//! charge, publish) runs only in the kernel; its journal half is tested in
+//! tables of cases; and what the serve does after the decision (commit,
+//! charge, publish, count) and its publish's table candidates, over
+//! recording fakes. The live implementations of those operations run only
+//! in the kernel; the journal half of the publish is tested in
 //! `journal/large_leaf_tests.rs`.
 
 extern crate std;
@@ -474,5 +476,423 @@ fn the_commit_ahead_stops_at_a_qualifying_slot_boundary() {
             *expected,
             "{name}"
         );
+    }
+}
+
+/// A call [`serve_large_plan`] made of its operations.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Call {
+    Commit(u64),
+    Publish(LargeSlot, u64),
+    Pages(u64),
+    Tables(u64),
+    Stamp(FaultStamp),
+    Count(LargeCount),
+}
+
+/// Operations that answer as told and record every call, in order.
+struct RecordingServe {
+    commit: Result<Option<u64>, ()>,
+    publish: Option<u64>,
+    calls: Vec<Call>,
+}
+
+impl RecordingServe {
+    fn new(commit: Result<Option<u64>, ()>, publish: Option<u64>) -> Self {
+        Self {
+            commit,
+            publish,
+            calls: Vec::new(),
+        }
+    }
+}
+
+impl LargeServeOps for RecordingServe {
+    fn commit_run(&mut self, first_page: u64) -> Result<Option<u64>, ()> {
+        self.calls.push(Call::Commit(first_page));
+        self.commit
+    }
+
+    fn publish(&mut self, slot: LargeSlot, tables: u64) -> Option<u64> {
+        self.calls.push(Call::Publish(slot, tables));
+        self.publish
+    }
+
+    fn record_pages(&mut self, frames: u64) {
+        self.calls.push(Call::Pages(frames));
+    }
+
+    fn record_tables(&mut self, tables: u64) {
+        self.calls.push(Call::Tables(tables));
+    }
+
+    fn stamp(&mut self, stamp: FaultStamp) {
+        self.calls.push(Call::Stamp(stamp));
+    }
+
+    fn count(&mut self, count: LargeCount) {
+        self.calls.push(Call::Count(count));
+    }
+}
+
+const SLOT: LargeSlot = LargeSlot {
+    base: 0x4020_0000,
+    first_page: 512,
+};
+
+/// A run of 512 pages and one index node.
+const COST: u64 = 513;
+
+const SERVE: LargePlan = LargePlan::Serve {
+    slot: SLOT,
+    cost: COST,
+    tables: 2,
+};
+
+const MAP: LargePlan = LargePlan::Map {
+    slot: SLOT,
+    physical_start: 0x80_0000,
+    tables: 1,
+};
+
+fn serve(plan: LargePlan, ops: &mut RecordingServe) -> (LargeServe, Vec<Call>) {
+    let outcome = serve_large_plan(plan, ops);
+    (outcome, core::mem::take(&mut ops.calls))
+}
+
+/// A serve commits the run, records its frames, publishes, records the
+/// tables built, and counts `served`, stamping the commit's and the serve's
+/// ends between.
+#[test]
+fn a_serve_commits_charges_publishes_and_counts_served() {
+    let mut ops = RecordingServe::new(Ok(Some(COST)), Some(1));
+    assert_eq!(
+        serve(SERVE, &mut ops),
+        (
+            LargeServe::Served,
+            std::vec![
+                Call::Commit(512),
+                Call::Pages(COST),
+                Call::Stamp(FaultStamp::CommitEnded),
+                Call::Publish(SLOT, 2),
+                Call::Tables(1),
+                Call::Stamp(FaultStamp::ServeEnded),
+                Call::Count(LargeCount::Served),
+            ]
+        )
+    );
+}
+
+/// I4: a serve whose publish fails keeps the run committed and charged,
+/// records no tables, counts nothing, and is `Unpublished`.
+#[test]
+fn a_serve_whose_publish_fails_stays_charged_and_records_no_tables() {
+    let mut ops = RecordingServe::new(Ok(Some(COST)), None);
+    assert_eq!(
+        serve(SERVE, &mut ops),
+        (
+            LargeServe::Unpublished,
+            std::vec![
+                Call::Commit(512),
+                Call::Pages(COST),
+                Call::Stamp(FaultStamp::CommitEnded),
+                Call::Publish(SLOT, 2),
+            ]
+        )
+    );
+}
+
+/// A serve whose commit finds a page committed records nothing, publishes
+/// nothing, and counts `committed`.
+#[test]
+fn a_serve_whose_slot_was_committed_falls_and_counts_committed() {
+    let mut ops = RecordingServe::new(Ok(None), Some(2));
+    assert_eq!(
+        serve(SERVE, &mut ops),
+        (
+            LargeServe::Fell,
+            std::vec![
+                Call::Commit(512),
+                Call::Count(LargeCount::Fell(LargeFallback::Committed)),
+            ]
+        )
+    );
+}
+
+/// A serve whose commit is refused a frame records nothing, publishes
+/// nothing, and counts `block`.
+#[test]
+fn a_serve_whose_commit_is_refused_falls_and_counts_block() {
+    let mut ops = RecordingServe::new(Err(()), Some(2));
+    assert_eq!(
+        serve(SERVE, &mut ops),
+        (
+            LargeServe::Fell,
+            std::vec![
+                Call::Commit(512),
+                Call::Count(LargeCount::Fell(LargeFallback::Block)),
+            ]
+        )
+    );
+}
+
+/// Decision 6: a map commits nothing and records no pages; it publishes,
+/// records the tables built and counts `mapped`.
+#[test]
+fn a_map_publishes_without_committing_and_counts_mapped() {
+    let mut ops = RecordingServe::new(Ok(Some(COST)), Some(1));
+    assert_eq!(
+        serve(MAP, &mut ops),
+        (
+            LargeServe::Mapped,
+            std::vec![
+                Call::Publish(SLOT, 1),
+                Call::Tables(1),
+                Call::Stamp(FaultStamp::ServeEnded),
+                Call::Count(LargeCount::Mapped),
+            ]
+        )
+    );
+}
+
+/// A map whose publish fails took nothing: nothing recorded or counted.
+#[test]
+fn a_map_whose_publish_fails_falls_with_nothing_recorded() {
+    let mut ops = RecordingServe::new(Ok(Some(COST)), None);
+    assert_eq!(
+        serve(MAP, &mut ops),
+        (LargeServe::Fell, std::vec![Call::Publish(SLOT, 1)])
+    );
+}
+
+/// A fallback counts its reason and nothing else; a skip does nothing.
+#[test]
+fn a_fallback_only_counts_and_a_skip_does_nothing() {
+    for why in [
+        LargeFallback::Block,
+        LargeFallback::Quota,
+        LargeFallback::Committed,
+        LargeFallback::Tables,
+        LargeFallback::Shape,
+    ] {
+        let mut ops = RecordingServe::new(Ok(Some(COST)), Some(2));
+        assert_eq!(
+            serve(LargePlan::Fall(why), &mut ops),
+            (
+                LargeServe::Fell,
+                std::vec![Call::Count(LargeCount::Fell(why))]
+            ),
+            "{why:?}"
+        );
+    }
+    let mut ops = RecordingServe::new(Ok(Some(COST)), Some(2));
+    assert_eq!(
+        serve(LargePlan::Skip, &mut ops),
+        (LargeServe::Fell, std::vec![])
+    );
+}
+
+/// A call [`publish_with_candidates`] made of its operations. Candidates
+/// are numbered from 1 in the order they were prepared.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum CandidateCall {
+    Prepare(TableLevel),
+    /// The publish, with the candidates it was handed.
+    Publish([Option<u32>; 3]),
+    Recycle(u32),
+}
+
+/// Candidates that are refused from the `refuse_at`th prepare on (counted
+/// from 0), and a publish that takes its first `takes` candidates or, when
+/// `None`, is refused and takes none.
+struct RecordingCandidates {
+    refuse_at: Option<usize>,
+    takes: Option<usize>,
+    prepared: u32,
+    calls: Vec<CandidateCall>,
+}
+
+impl RecordingCandidates {
+    fn new(refuse_at: Option<usize>, takes: Option<usize>) -> Self {
+        Self {
+            refuse_at,
+            takes,
+            prepared: 0,
+            calls: Vec::new(),
+        }
+    }
+}
+
+impl LeafCandidates for RecordingCandidates {
+    type Candidate = u32;
+
+    fn prepare(&mut self, level: TableLevel) -> Option<u32> {
+        self.calls.push(CandidateCall::Prepare(level));
+        if self.refuse_at == usize::try_from(self.prepared).ok() {
+            return None;
+        }
+        self.prepared += 1;
+        Some(self.prepared)
+    }
+
+    fn publish(&mut self, candidates: &mut [Option<u32>; 3]) -> bool {
+        self.calls.push(CandidateCall::Publish(*candidates));
+        let Some(takes) = self.takes else {
+            return false;
+        };
+        for candidate in candidates.iter_mut().filter(|c| c.is_some()).take(takes) {
+            *candidate = None;
+        }
+        true
+    }
+
+    fn recycle(&mut self, candidate: u32) {
+        self.calls.push(CandidateCall::Recycle(candidate));
+    }
+}
+
+/// A case of a large leaf's publish: its name, the tables asked, how the
+/// candidates or the publish answer, what is expected, and the calls made.
+type PublishCase<'a, T> = (&'a str, u64, Option<usize>, T, &'a [CandidateCall]);
+
+/// The levels each table count asks for: none, the PD, the PDPT then the
+/// PD; above 2 refused.
+#[test]
+fn a_large_leaf_asks_for_the_lowest_missing_levels() {
+    assert_eq!(large_leaf_levels(0), Some(&[][..]));
+    assert_eq!(large_leaf_levels(1), Some(&[TableLevel::Pd][..]));
+    assert_eq!(
+        large_leaf_levels(2),
+        Some(&[TableLevel::Pdpt, TableLevel::Pd][..])
+    );
+    assert_eq!(large_leaf_levels(3), None);
+    assert_eq!(large_leaf_levels(u64::MAX), None);
+}
+
+/// A publish with each table count: a candidate prepared for each level
+/// asked, the publish handed them in order, the tables built counted by
+/// what it took, and every candidate it left recycled.
+#[test]
+fn a_large_leaf_publish_builds_what_it_takes_and_recycles_the_rest() {
+    use CandidateCall::{Prepare, Publish, Recycle};
+    use TableLevel::{Pd, Pdpt};
+    let cases: &[PublishCase<Option<u64>>] = &[
+        (
+            "no table",
+            0,
+            Some(0),
+            Some(0),
+            &[Publish([None, None, None])],
+        ),
+        (
+            "the PD built",
+            1,
+            Some(1),
+            Some(1),
+            &[Prepare(Pd), Publish([Some(1), None, None])],
+        ),
+        (
+            "both built",
+            2,
+            Some(2),
+            Some(2),
+            &[
+                Prepare(Pdpt),
+                Prepare(Pd),
+                Publish([Some(1), Some(2), None]),
+            ],
+        ),
+        (
+            "one of two built, the other recycled",
+            2,
+            Some(1),
+            Some(1),
+            &[
+                Prepare(Pdpt),
+                Prepare(Pd),
+                Publish([Some(1), Some(2), None]),
+                Recycle(2),
+            ],
+        ),
+        (
+            "none of two built",
+            2,
+            Some(0),
+            Some(0),
+            &[
+                Prepare(Pdpt),
+                Prepare(Pd),
+                Publish([Some(1), Some(2), None]),
+                Recycle(1),
+                Recycle(2),
+            ],
+        ),
+    ];
+    for (name, tables, takes, expected, calls) in cases {
+        let mut ops = RecordingCandidates::new(None, *takes);
+        assert_eq!(
+            publish_with_candidates(&mut ops, *tables),
+            *expected,
+            "{name}"
+        );
+        assert_eq!(ops.calls, *calls, "{name}");
+    }
+}
+
+/// A publish that fails at each point publishes nothing and recycles every
+/// candidate prepared: more than two tables (nothing asked), the first or
+/// the second candidate refused, and the publish refused.
+#[test]
+fn a_large_leaf_publish_that_fails_recycles_every_candidate() {
+    use CandidateCall::{Prepare, Publish, Recycle};
+    use TableLevel::{Pd, Pdpt};
+    let cases: &[PublishCase<Option<usize>>] = &[
+        ("three tables", 3, None, Some(3), &[]),
+        (
+            "the only candidate refused",
+            1,
+            Some(0),
+            Some(1),
+            &[Prepare(Pd)],
+        ),
+        (
+            "the first of two refused",
+            2,
+            Some(0),
+            Some(2),
+            &[Prepare(Pdpt)],
+        ),
+        (
+            "the second of two refused",
+            2,
+            Some(1),
+            Some(2),
+            &[Prepare(Pdpt), Prepare(Pd), Recycle(1)],
+        ),
+        (
+            "the publish refused",
+            2,
+            None,
+            None,
+            &[
+                Prepare(Pdpt),
+                Prepare(Pd),
+                Publish([Some(1), Some(2), None]),
+                Recycle(1),
+                Recycle(2),
+            ],
+        ),
+        (
+            "the publish refused with no table",
+            0,
+            None,
+            None,
+            &[Publish([None, None, None])],
+        ),
+    ];
+    for (name, tables, refuse_at, takes, calls) in cases {
+        let mut ops = RecordingCandidates::new(*refuse_at, *takes);
+        assert_eq!(publish_with_candidates(&mut ops, *tables), None, "{name}");
+        assert_eq!(ops.calls, *calls, "{name}");
     }
 }
