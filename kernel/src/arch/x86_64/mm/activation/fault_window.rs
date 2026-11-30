@@ -255,6 +255,7 @@ impl SharedServeFlag {
     }
 
     /// Whether the next fault tries the shared serve first.
+    #[cfg(test)]
     pub(crate) const fn tries_shared(self) -> bool {
         self.took_no_frame
     }

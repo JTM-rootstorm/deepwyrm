@@ -1,12 +1,14 @@
-#![allow(
-    dead_code,
-    reason = "F2 architecture helpers are target/source-contract surfaces before blocking syscalls consume them"
-)]
 #![cfg_attr(
     all(test, target_arch = "x86_64", not(target_os = "none")),
     allow(unsafe_code)
 )]
-
+#![cfg_attr(
+    not(deepwyrm_production_product),
+    allow(
+        dead_code,
+        reason = "the host library build has no kernel switch: the kernel target's execution switch and host tests use these"
+    )
+)]
 //! Minimal x86_64 kernel-continuation switch contract for DW0-F2.
 //!
 //! This is deliberately separate from userspace `IRETQ` state. A suspended
@@ -17,14 +19,6 @@ use core::marker::PhantomData;
 
 use crate::memory::kernel_stack::KernelStackBounds;
 
-pub(crate) const KERNEL_CONTEXT_R15_OFFSET: u64 = 0;
-pub(crate) const KERNEL_CONTEXT_R14_OFFSET: u64 = 8;
-pub(crate) const KERNEL_CONTEXT_R13_OFFSET: u64 = 16;
-pub(crate) const KERNEL_CONTEXT_R12_OFFSET: u64 = 24;
-pub(crate) const KERNEL_CONTEXT_RBP_OFFSET: u64 = 32;
-pub(crate) const KERNEL_CONTEXT_RBX_OFFSET: u64 = 40;
-pub(crate) const KERNEL_CONTEXT_RFLAGS_OFFSET: u64 = 48;
-pub(crate) const KERNEL_CONTEXT_RETURN_RIP_OFFSET: u64 = 56;
 pub(crate) const KERNEL_CONTEXT_FRAME_BYTES: u64 = 64;
 pub(crate) const INITIAL_KERNEL_CONTEXT_BYTES: u64 = KERNEL_CONTEXT_FRAME_BYTES + 8;
 
@@ -88,10 +82,6 @@ pub(crate) struct InitialKernelContinuation {
 impl InitialKernelContinuation {
     pub(crate) const fn rsp(&self) -> u64 {
         self.rsp
-    }
-
-    pub(crate) const fn stack(&self) -> KernelStackBounds {
-        self.stack
     }
 }
 
@@ -228,14 +218,9 @@ impl<'owner> KernelSwitchPlan<'owner> {
     pub(crate) const fn next_stack(&self) -> KernelStackBounds {
         self.next_stack
     }
-    pub(crate) const fn current_stack(&self) -> KernelStackBounds {
-        self.current_stack
-    }
+    #[cfg(test)]
     pub(crate) const fn next_rsp(&self) -> u64 {
         self.next_rsp
-    }
-    pub(crate) const fn current_rsp_out(&self) -> *mut u64 {
-        self.current_rsp_out
     }
 
     const fn into_switch(self) -> (*mut u64, KernelStackBounds, u64) {

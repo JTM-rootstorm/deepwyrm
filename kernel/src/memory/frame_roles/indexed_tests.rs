@@ -202,7 +202,7 @@ fn resolve<const R: usize, const S: usize>(
     page: u64,
 ) -> Result<u64, FrameRoleError> {
     roles
-        .resolve_object_page(backing, page * PAGE, true)
+        .resolve_object_page(backing, page * PAGE)
         .map(|segment| segment.physical_start)
 }
 
@@ -216,7 +216,7 @@ fn chain_runs<const R: usize, const S: usize>(
     roles.index_memory = None;
     let grant = backing(roles, pages);
     let runs = roles
-        .object_segments(grant.identity(), 0, grant.byte_len(), true)
+        .object_segments(grant.identity(), 0, grant.byte_len())
         .unwrap()
         .map(|segment| (segment.object_offset / PAGE, segment.byte_len / PAGE))
         .collect();
@@ -332,16 +332,16 @@ fn an_indexed_backing_resolves_every_page_to_its_zeroed_frame_in_two_node_reads(
     // Every DMA and mapping lookup goes through the same cursor entry.
     let mut cursor = BackingCursor::new(grant.identity());
     assert_eq!(
-        roles.object_page(&mut cursor, 1234 * PAGE, true),
+        roles.object_page(&mut cursor, 1234 * PAGE),
         Some(frames[1234])
     );
     assert!(!roles.is_on_demand(grant.identity()));
     assert_eq!(
-        roles.validate_object_range(grant.identity(), 0, pages * PAGE, true),
+        roles.validate_object_range(grant.identity(), 0, pages * PAGE),
         Ok(())
     );
     assert_eq!(
-        roles.validate_object_range(grant.identity(), PAGE, pages * PAGE, true),
+        roles.validate_object_range(grant.identity(), PAGE, pages * PAGE),
         Err(FrameRoleError::WrongRole)
     );
     assert_eq!(
@@ -349,7 +349,7 @@ fn an_indexed_backing_resolves_every_page_to_its_zeroed_frame_in_two_node_reads(
         Err(FrameRoleError::WrongRole)
     );
     assert_eq!(
-        roles.resolve_object_page(grant.identity(), PAGE + 1, true),
+        roles.resolve_object_page(grant.identity(), PAGE + 1),
         Err(FrameRoleError::WrongRole)
     );
     // A foreign manager's identity is refused.
@@ -362,11 +362,7 @@ fn an_indexed_backing_resolves_every_page_to_its_zeroed_frame_in_two_node_reads(
     assert_eq!(roles.check_invariants(), Ok(()));
     // Stale once freed.
     assert!(resolve(&roles, identity, 0).is_err());
-    assert!(
-        roles
-            .validate_object_range(identity, 0, PAGE, false)
-            .is_err()
-    );
+    assert!(roles.validate_object_range(identity, 0, PAGE).is_err());
 }
 
 #[test]
@@ -445,7 +441,7 @@ fn sixteen_runs_stay_a_chain_and_seventeen_become_an_index() {
     assert_eq!(chain.kind(), ObjectBackingKind::AllocatorOwned);
     assert_eq!(
         roles
-            .object_segments(chain.identity(), 0, chain.byte_len(), true)
+            .object_segments(chain.identity(), 0, chain.byte_len())
             .unwrap()
             .count(),
         16
@@ -470,11 +466,7 @@ fn sixteen_runs_stay_a_chain_and_seventeen_become_an_index() {
         ))
     );
     // Not a chain: the chain paths refuse it.
-    assert!(
-        roles
-            .object_segments(index.identity(), 0, PAGE, true)
-            .is_err()
-    );
+    assert!(roles.object_segments(index.identity(), 0, PAGE).is_err());
     // Every run is reached from the index, none from a chain.
     let mut runs = 0;
     for (_, view) in roles.slot_views() {
@@ -541,7 +533,7 @@ fn with_no_index_memory_a_backing_of_many_runs_stays_a_chain() {
     assert_eq!(grant.run_count(), 100);
     assert_eq!(
         roles
-            .object_segments(grant.identity(), 0, grant.byte_len(), true)
+            .object_segments(grant.identity(), 0, grant.byte_len())
             .unwrap()
             .count(),
         100
@@ -566,7 +558,7 @@ fn zeroing_by_ranges_inside_runs_zeroes_each_page_once_and_only_then_resolves() 
     assert_eq!(frames.len() as u64, pages);
     // Not yet zeroed: nobody resolves it, and it is not on demand.
     assert_eq!(resolve(&roles, root, 0), Err(FrameRoleError::WrongRole));
-    assert!(roles.validate_object_range(root, 0, PAGE, false).is_err());
+    assert!(roles.validate_object_range(root, 0, PAGE).is_err());
     assert!(!roles.is_on_demand(root));
     assert!(roles.release_index_step(root, 0, 4).is_err());
 
@@ -933,7 +925,7 @@ fn a_backing_being_freed_resolves_for_nobody_and_stays_whole_mid_release() {
         );
     }
     assert_eq!(
-        roles.validate_object_range(backing, cursor * PAGE, PAGE, false),
+        roles.validate_object_range(backing, cursor * PAGE, PAGE),
         Err(FrameRoleError::WrongRole)
     );
     assert!(!roles.is_on_demand(backing));

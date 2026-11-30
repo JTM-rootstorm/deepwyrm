@@ -6,10 +6,13 @@
 //! resolver through one permanent UC/NX leaf.  E2C owns binding, masking,
 //! programming, and delivery.
 
-#![allow(
-    dead_code,
-    unused_imports,
-    reason = "the selected DW1-E product cfg reaches this target-only boundary after build registration"
+#![cfg_attr(
+    not(deepwyrm_production_product),
+    allow(
+        dead_code,
+        unused_imports,
+        reason = "only the kernel target maps and probes the IOAPIC; the host test build compiles this module for its tests alone"
+    )
 )]
 
 use core::cell::UnsafeCell;

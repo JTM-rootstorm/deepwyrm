@@ -34,16 +34,10 @@
 //! can detect that it observed a publication in progress instead of silently
 //! reporting a mixed identity.
 
-// The read side has no guest caller by design: host GDB reads `LIVENESS`
-// straight out of memory over the gdbstub, which is the whole point of a
-// diagnostic that must work when the runtime authority is stalled.
-#![cfg_attr(
-    target_os = "none",
-    allow(
-        dead_code,
-        reason = "host GDB consumes the read side without a guest call"
-    )
-)]
+// The kernel only publishes: host GDB reads `LIVENESS` straight out of
+// memory over the gdbstub, which is the whole point of a diagnostic that must
+// work when the runtime authority is stalled. The read side below is the host
+// tests' check of the layout GDB reads, so it is compiled only for them.
 
 use core::sync::atomic::{AtomicPtr, AtomicU32, AtomicU64, Ordering};
 
@@ -54,6 +48,9 @@ pub(crate) const NO_CPU: u32 = u32::MAX;
 
 /// Last runtime event a CPU published. Ordinals are diagnostic only and are
 /// not a stable ABI; the plan's section 8.2 snapshot is explicitly test-visible.
+/// Each is explicit because host GDB decodes them: a removed event leaves its
+/// ordinal unused (3 was `QuantumExpired`, never published) rather than
+/// renumbering the rest.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[repr(u32)]
 pub(crate) enum LivenessEvent {
@@ -65,8 +62,6 @@ pub(crate) enum LivenessEvent {
     CarrierSelected = 1,
     /// A return-time preemption decision was taken on this CPU.
     Preempted = 2,
-    /// A quantum expiry was published for this CPU's current execution.
-    QuantumExpired = 3,
     /// This CPU entered the idle scheduler.
     IdleEntered = 4,
     /// This CPU began a Process/TaskGroup/Thread termination transaction.
@@ -127,6 +122,7 @@ impl PerCpuLiveness {
 }
 
 /// A consistent read of one CPU's mirrored identity.
+#[cfg(test)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct CpuLivenessRecord {
     pub(crate) cpu: usize,
@@ -208,20 +204,7 @@ fn note_channel_refusal_on(snapshot: &LivenessSnapshot, refusal: ChannelRefusal)
     counter.fetch_add(1, Ordering::Relaxed);
 }
 
-/// Both totals against the process-wide snapshot, for a host debugger.
-///
-/// F2A.3: nothing calls it. The host suite drives `channel_refusals_on` with
-/// its own snapshot instead, which is what makes those tests independent, so
-/// this accessor exists only for interactive inspection and is admitted as
-/// such rather than counted as coverage.
-#[allow(
-    dead_code,
-    reason = "interactive host-debugger accessor; tests use channel_refusals_on with their own snapshot"
-)]
-pub(crate) fn channel_refusals() -> (u64, u64) {
-    channel_refusals_on(&LIVENESS)
-}
-
+#[cfg(test)]
 fn channel_refusals_on(snapshot: &LivenessSnapshot) -> (u64, u64) {
     (
         snapshot.queue_full_refusals.load(Ordering::Relaxed),
@@ -262,10 +245,12 @@ fn publish_runtime_authority_on(snapshot: &LivenessSnapshot, authority: *const (
 
 /// Returns the published runtime-authority address, or null if the primordial
 /// path has not reached its publication point yet.
+#[cfg(test)]
 pub(crate) fn runtime_authority() -> *const () {
     runtime_authority_on(&LIVENESS)
 }
 
+#[cfg(test)]
 fn runtime_authority_on(snapshot: &LivenessSnapshot) -> *const () {
     snapshot
         .runtime_authority
@@ -401,10 +386,12 @@ fn note_event_on(snapshot: &LivenessSnapshot, cpu: CpuIndex, event: LivenessEven
 
 /// Reads one CPU's mirrored identity, retrying a bounded number of times when a
 /// publication is in flight.
+#[cfg(test)]
 pub(crate) fn read_cpu(cpu: CpuIndex) -> CpuLivenessRecord {
     read_cpu_on(&LIVENESS, cpu)
 }
 
+#[cfg(test)]
 fn read_cpu_on(snapshot: &LivenessSnapshot, cpu: CpuIndex) -> CpuLivenessRecord {
     const ATTEMPTS: usize = 8;
     let cell = &snapshot.cpus[cpu.index()];
@@ -455,14 +442,17 @@ fn read_cpu_on(snapshot: &LivenessSnapshot, cpu: CpuIndex) -> CpuLivenessRecord 
 
 /// Upper bound on one formatted snapshot: one authority line plus one line per
 /// CPU slot, every field fixed-width.
+#[cfg(test)]
 pub(crate) const SNAPSHOT_MAX_BYTES: usize = 96 + CPU_CAPACITY * 288;
 
+#[cfg(test)]
 struct Cursor<'a> {
     bytes: &'a mut [u8],
     written: usize,
     overflowed: bool,
 }
 
+#[cfg(test)]
 impl Cursor<'_> {
     fn literal(&mut self, text: &str) {
         let source = text.as_bytes();
@@ -518,10 +508,12 @@ impl Cursor<'_> {
 /// address is reported rather than dereferenced, so host GDB can read the
 /// ticket pair and the carrier behind it with full type information while the
 /// guest stays out of the stalled lock entirely.
+#[cfg(test)]
 pub(crate) fn format_snapshot(buffer: &mut [u8]) -> Option<usize> {
     format_snapshot_on(&LIVENESS, buffer)
 }
 
+#[cfg(test)]
 fn format_snapshot_on(snapshot: &LivenessSnapshot, buffer: &mut [u8]) -> Option<usize> {
     if buffer.len() < SNAPSHOT_MAX_BYTES {
         return None;

@@ -99,10 +99,6 @@ pub(super) trait TransitionTableReader {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum TransitionAttestationError<E> {
     Access(E),
-    #[allow(
-        dead_code,
-        reason = "constructed by the target-only validated-handoff adapter"
-    )]
     InvalidCarrier,
     WrongProcessorState,
     WrongControlState,
@@ -144,6 +140,7 @@ impl AttestedTransition<'_> {
         self.processor_id
     }
 
+    #[cfg(test)]
     pub(super) const fn capabilities(&self) -> PagingCapabilities {
         self.capabilities
     }
@@ -156,6 +153,7 @@ impl AttestedTransition<'_> {
         self.temporary_virtual_address
     }
 
+    #[cfg(test)]
     pub(super) const fn temporary_pt_frame(&self) -> FrameAddress {
         self.temporary_pt_frame
     }
@@ -296,34 +294,33 @@ pub(super) unsafe trait TransitionScratchBackend: TransitionTableReader {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum TransitionScratchError<E> {
-    Access(E),
+pub(crate) enum TransitionScratchError {
     Busy,
     TransitionTableAlias,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum TransitionZeroError<E> {
+pub(crate) enum TransitionZeroError {
     InvalidAllocation,
-    Scratch(TransitionScratchError<E>),
+    Scratch(TransitionScratchError),
     FrameRole(FrameRoleError),
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum TransitionInitializeError<E> {
+pub(crate) enum TransitionInitializeError {
     InvalidAllocation,
-    Scratch(TransitionScratchError<E>),
+    Scratch(TransitionScratchError),
     FrameRole(FrameRoleError),
 }
 
 #[derive(Debug, Eq, PartialEq)]
-pub(crate) struct TransitionZeroFailure<E> {
-    error: TransitionZeroError<E>,
+pub(crate) struct TransitionZeroFailure {
+    error: TransitionZeroError,
     grant: AllocationGrant,
 }
 
-impl<E> TransitionZeroFailure<E> {
-    pub(super) const fn error(&self) -> &TransitionZeroError<E> {
+impl TransitionZeroFailure {
+    pub(super) const fn error(&self) -> &TransitionZeroError {
         &self.error
     }
 
@@ -348,7 +345,7 @@ impl<'a, B: TransitionScratchBackend> TransitionScratchMapper<'a, B> {
     pub(super) fn from_attested(
         attested: AttestedTransition<'a>,
         mut backend: B,
-    ) -> Result<Self, TransitionScratchError<B::Error>> {
+    ) -> Result<Self, TransitionScratchError> {
         let leaf =
             backend.load_temporary_leaf(attested.temporary_pt_frame, attested.temporary_leaf_index);
         if leaf != 0 {
@@ -370,7 +367,7 @@ impl<'a, B: TransitionScratchBackend> TransitionScratchMapper<'a, B> {
         &mut self,
         frame: FrameAddress,
         index: usize,
-    ) -> Result<u64, TransitionScratchError<B::Error>> {
+    ) -> Result<u64, TransitionScratchError> {
         assert!(index < ENTRY_COUNT, "page-table entry index is bounded");
         self.with_frame(frame, |backend| backend.read_window_u64(index))
     }
@@ -380,7 +377,7 @@ impl<'a, B: TransitionScratchBackend> TransitionScratchMapper<'a, B> {
         frame: FrameAddress,
         index: usize,
         value: u64,
-    ) -> Result<(), TransitionScratchError<B::Error>> {
+    ) -> Result<(), TransitionScratchError> {
         assert!(index < ENTRY_COUNT, "page-table entry index is bounded");
         self.with_frame(frame, |backend| backend.write_window_u64(index, value))
     }
@@ -392,10 +389,7 @@ impl<'a, B: TransitionScratchBackend> TransitionScratchMapper<'a, B> {
         ) == 0
     }
 
-    fn zero_frame_unchecked(
-        &mut self,
-        frame: FrameAddress,
-    ) -> Result<(), TransitionScratchError<B::Error>> {
+    fn zero_frame_unchecked(&mut self, frame: FrameAddress) -> Result<(), TransitionScratchError> {
         self.with_frame(frame, |backend| {
             for index in 0..ENTRY_COUNT {
                 backend.write_window_u64(index, 0);
@@ -407,7 +401,7 @@ impl<'a, B: TransitionScratchBackend> TransitionScratchMapper<'a, B> {
         &mut self,
         frame: FrameAddress,
         source: &[u8],
-    ) -> Result<(), TransitionScratchError<B::Error>> {
+    ) -> Result<(), TransitionScratchError> {
         debug_assert_eq!(source.len(), PAGE_SIZE as usize);
         self.with_frame(frame, |backend| {
             for (index, bytes) in source.as_chunks::<8>().0.iter().enumerate() {
@@ -423,7 +417,7 @@ impl<'a, B: TransitionScratchBackend> TransitionScratchMapper<'a, B> {
         roles: &FrameRoleManager<RANGE_CAPACITY, ROLE_CAPACITY>,
         grant: &AllocationGrant,
         source: &[u8],
-    ) -> Result<(), TransitionInitializeError<B::Error>> {
+    ) -> Result<(), TransitionInitializeError> {
         roles
             .validate_allocation(grant)
             .map_err(TransitionInitializeError::FrameRole)?;
@@ -469,7 +463,7 @@ impl<'a, B: TransitionScratchBackend> TransitionScratchMapper<'a, B> {
         &mut self,
         roles: &mut FrameRoleManager<RANGE_CAPACITY, ROLE_CAPACITY>,
         grant: AllocationGrant,
-    ) -> Result<ZeroedGrant, TransitionZeroFailure<B::Error>> {
+    ) -> Result<ZeroedGrant, TransitionZeroFailure> {
         if let Err(error) = roles.validate_allocation(&grant) {
             return Err(TransitionZeroFailure {
                 error: TransitionZeroError::FrameRole(error),
@@ -524,7 +518,7 @@ impl<'a, B: TransitionScratchBackend> TransitionScratchMapper<'a, B> {
         &mut self,
         frame: FrameAddress,
         operation: impl FnOnce(&mut B) -> T,
-    ) -> Result<T, TransitionScratchError<B::Error>> {
+    ) -> Result<T, TransitionScratchError> {
         assert!(!self.poisoned, "transition scratch mapper is poisoned");
         if self.attested.contains_transition_table(frame) {
             return Err(TransitionScratchError::TransitionTableAlias);
@@ -768,7 +762,7 @@ pub(crate) enum LiveTransitionError {
     AlreadyClaimed,
     InvalidCarrier,
     Attestation(TransitionAttestationError<Infallible>),
-    Scratch(TransitionScratchError<Infallible>),
+    Scratch(TransitionScratchError),
     FrameRole(FrameRoleError),
     #[cfg(not(all(target_os = "none", target_arch = "x86_64")))]
     TargetUnavailable,
@@ -793,7 +787,7 @@ pub(super) enum TransitionActivationAccessError {
     InvalidTemporaryPath,
     TemporaryLeafPresent,
     UnattestedTransitionFrame,
-    Scratch(TransitionScratchError<Infallible>),
+    Scratch(TransitionScratchError),
 }
 
 #[cfg(all(target_os = "none", target_arch = "x86_64"))]
@@ -808,10 +802,6 @@ impl TransitionActivationHandoff<'_> {
 
     pub(super) fn transition_root(&self) -> FrameAddress {
         self.0.mapper.attested.root()
-    }
-
-    pub(super) fn temporary_virtual_address(&self) -> u64 {
-        self.0.mapper.attested.temporary_virtual_address()
     }
 
     pub(super) fn read_transition_entry(
@@ -864,7 +854,7 @@ impl TransitionActivationHandoff<'_> {
         &mut self,
         frame: FrameAddress,
         index: usize,
-    ) -> Result<u64, TransitionScratchError<Infallible>> {
+    ) -> Result<u64, TransitionScratchError> {
         self.0.mapper.read_frame_entry(frame, index)
     }
 
@@ -983,7 +973,7 @@ impl<'a> LiveTransitionMapper<'a> {
         &mut self,
         roles: &mut FrameRoleManager<RANGE_CAPACITY, ROLE_CAPACITY>,
         grant: AllocationGrant,
-    ) -> Result<ZeroedGrant, TransitionZeroFailure<Infallible>> {
+    ) -> Result<ZeroedGrant, TransitionZeroFailure> {
         self.mapper.zero_allocation(roles, grant)
     }
 
@@ -993,7 +983,7 @@ impl<'a> LiveTransitionMapper<'a> {
         roles: &FrameRoleManager<RANGE_CAPACITY, ROLE_CAPACITY>,
         grant: &AllocationGrant,
         source: &[u8],
-    ) -> Result<(), TransitionInitializeError<Infallible>> {
+    ) -> Result<(), TransitionInitializeError> {
         self.mapper.initialize_allocation(roles, grant, source)
     }
 

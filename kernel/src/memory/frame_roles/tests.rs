@@ -581,7 +581,7 @@ fn external_roles_are_disjoint() {
     assert_eq!(bar.byte_len(), BASE_PAGE_SIZE * 2);
     assert_eq!(
         roles
-            .object_segments(bar.identity(), 0, bar.byte_len(), true)
+            .object_segments(bar.identity(), 0, bar.byte_len())
             .map(|_| ()),
         Ok(())
     );
@@ -778,7 +778,7 @@ fn object_backing_identity_cannot_validate_a_table_role() {
 
     assert_eq!(
         roles
-            .object_segments(confused, 0, BASE_PAGE_SIZE, false)
+            .object_segments(confused, 0, BASE_PAGE_SIZE)
             .map(|_| ()),
         Err(FrameRoleError::WrongRole)
     );
@@ -828,14 +828,12 @@ fn device_mmio_imports_are_writable_permanent_and_exclusive() {
     assert_eq!(grant.physical_start(), 0xc0_0000_0000);
     assert_eq!(grant.byte_len(), 4 * BASE_PAGE_SIZE);
     assert_eq!(grant.kind(), ObjectBackingKind::DeviceMmio);
-    for writable in [false, true] {
-        assert_eq!(
-            roles
-                .object_segments(grant.identity(), 0, grant.byte_len(), writable)
-                .map(|_| ()),
-            Ok(())
-        );
-    }
+    assert_eq!(
+        roles
+            .object_segments(grant.identity(), 0, grant.byte_len())
+            .map(|_| ()),
+        Ok(())
+    );
 
     // SAFETY: each refused range is never imported.
     let overlapping = PhysicalRange::new(0xc0_0000_3000, 2 * BASE_PAGE_SIZE).unwrap();

@@ -458,10 +458,6 @@ impl<const RANGE_CAPACITY: usize> PhysicalFrameAllocator<RANGE_CAPACITY> {
         unsafe_code,
         reason = "the buddy's paths need the initial ranges it was seeded with, which only the constructors write"
     )]
-    #[allow(
-        dead_code,
-        reason = "DW2 M10 step 1: used from step 3, through the large serve's commit"
-    )]
     pub(super) fn allocate_aligned_run(
         &mut self,
         order: u32,
@@ -477,10 +473,6 @@ impl<const RANGE_CAPACITY: usize> PhysicalFrameAllocator<RANGE_CAPACITY> {
 
     /// Whether [`Self::allocate_aligned_run`] of `order` would succeed now:
     /// always `false` before the buddy allocator has taken over.
-    #[allow(
-        dead_code,
-        reason = "DW2 M10 step 1: used from step 3, through the large serve's admission"
-    )]
     pub(super) fn has_free_order(&self, order: u32) -> bool {
         self.buddy
             .as_ref()

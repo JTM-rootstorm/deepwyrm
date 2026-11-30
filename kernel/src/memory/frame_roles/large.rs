@@ -364,10 +364,7 @@ impl<const RANGE_CAPACITY: usize, const ROLE_CAPACITY: usize>
     /// into single pages (DW2 §18.1 decision 5): `true` once split, `false`
     /// with nothing changed (and counted) when fewer than 511 role slots
     /// are free. Refused when no large run starts there.
-    #[allow(
-        dead_code,
-        reason = "DW2 M10 step 1: production splits only through a decommit; tests split directly"
-    )]
+    #[cfg(test)]
     pub(crate) fn split_large(
         &mut self,
         backing: BackingIdentity,

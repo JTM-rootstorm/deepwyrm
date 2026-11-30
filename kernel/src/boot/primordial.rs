@@ -569,9 +569,12 @@ fn u64_at(bytes: &[u8], offset: usize) -> Result<u64, PrimordialElfError> {
 #[cfg(test)]
 mod tests;
 
-#[allow(
-    dead_code,
-    reason = "DW0-G2 host construction gate precedes live boot-path wiring"
+#[cfg_attr(
+    not(deepwyrm_production_product),
+    allow(
+        dead_code,
+        reason = "the host library build does not construct the primordial process: the kernel target's boot path and host tests do"
+    )
 )]
 #[cfg(deepwyrm_integrated)]
 pub(crate) mod construction;

@@ -1,10 +1,12 @@
 //! Bounded AP-startup and per-CPU architectural-storage model for DW0-H1.
 
-#![allow(
-    dead_code,
-    reason = "H1 publishes this bounded substrate before the serialized live AP-startup join wires each operation"
+#![cfg_attr(
+    not(deepwyrm_production_product),
+    allow(
+        dead_code,
+        reason = "the host library build has no AP startup: the kernel target's SMP bring-up and host tests use this module"
+    )
 )]
-
 use core::sync::atomic::{AtomicU8, AtomicU32, AtomicU64, Ordering};
 
 pub(crate) const H1_RUNTIME_CPU_CAPACITY: usize = 4;
@@ -16,18 +18,6 @@ pub(crate) const SIPI_RETRY_DELAY_NS: u64 = 200_000;
 pub(crate) const PAGE_SIZE: u64 = 4096;
 pub(crate) const AP_TRAMPOLINE_LIMIT: u64 = super::mm::AP_TRAMPOLINE_LIMIT;
 pub(crate) const AP_TRAMPOLINE_MAX_BYTES: u64 = PAGE_SIZE;
-pub(crate) const AP_BOOTSTRAP_STACK_BYTES: u64 = 64 * 1024;
-pub(crate) const IST_STACK_BYTES: u64 = 16 * 1024;
-pub(crate) const PRIVILEGE_ENTRY_STACK_BYTES: u64 = 64 * 1024;
-pub(crate) const TERMINAL_REAPER_STACK_BYTES: u64 = 256 * 1024;
-
-const STACKS_PER_CPU_BYTES: u64 = 3 * (PAGE_SIZE + IST_STACK_BYTES)
-    + PAGE_SIZE
-    + PRIVILEGE_ENTRY_STACK_BYTES
-    + PAGE_SIZE
-    + TERMINAL_REAPER_STACK_BYTES
-    + PAGE_SIZE
-    + AP_BOOTSTRAP_STACK_BYTES;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[repr(u8)]
@@ -434,76 +424,6 @@ impl ApStartupPlatform for LiveApStartupPlatform {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) struct GuardedStack {
-    pub(crate) guard: u64,
-    pub(crate) bottom: u64,
-    pub(crate) top: u64,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) struct PerCpuStackLayout {
-    pub(crate) interrupt_stacks: [GuardedStack; 3],
-    pub(crate) privilege_entry: GuardedStack,
-    pub(crate) terminal_reaper: GuardedStack,
-    pub(crate) ap_bootstrap: GuardedStack,
-}
-
-impl PerCpuStackLayout {
-    pub(crate) fn from_arena(
-        arena_start: u64,
-        cpu_index: usize,
-    ) -> Result<Self, PerCpuLayoutError> {
-        if cpu_index >= H1_RUNTIME_CPU_CAPACITY || !arena_start.is_multiple_of(PAGE_SIZE) {
-            return Err(PerCpuLayoutError::InvalidInput);
-        }
-        let slot_start = (cpu_index as u64)
-            .checked_mul(STACKS_PER_CPU_BYTES)
-            .and_then(|offset| arena_start.checked_add(offset))
-            .ok_or(PerCpuLayoutError::Overflow)?;
-        let mut cursor = slot_start;
-        let interrupt_stacks = [
-            next_stack(&mut cursor, IST_STACK_BYTES)?,
-            next_stack(&mut cursor, IST_STACK_BYTES)?,
-            next_stack(&mut cursor, IST_STACK_BYTES)?,
-        ];
-        let privilege_entry = next_stack(&mut cursor, PRIVILEGE_ENTRY_STACK_BYTES)?;
-        let terminal_reaper = next_stack(&mut cursor, TERMINAL_REAPER_STACK_BYTES)?;
-        let ap_bootstrap = next_stack(&mut cursor, AP_BOOTSTRAP_STACK_BYTES)?;
-        if cursor != slot_start + STACKS_PER_CPU_BYTES {
-            return Err(PerCpuLayoutError::Overflow);
-        }
-        Ok(Self {
-            interrupt_stacks,
-            privilege_entry,
-            terminal_reaper,
-            ap_bootstrap,
-        })
-    }
-
-    pub(crate) const fn arena_bytes() -> u64 {
-        STACKS_PER_CPU_BYTES * H1_RUNTIME_CPU_CAPACITY as u64
-    }
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum PerCpuLayoutError {
-    InvalidInput,
-    Overflow,
-}
-
-fn next_stack(cursor: &mut u64, bytes: u64) -> Result<GuardedStack, PerCpuLayoutError> {
-    let guard = *cursor;
-    let bottom = guard
-        .checked_add(PAGE_SIZE)
-        .ok_or(PerCpuLayoutError::Overflow)?;
-    let top = bottom
-        .checked_add(bytes)
-        .ok_or(PerCpuLayoutError::Overflow)?;
-    *cursor = top;
-    Ok(GuardedStack { guard, bottom, top })
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct TrampolinePlan {
     pub(crate) physical_start: u64,
     pub(crate) byte_len: u16,
@@ -772,36 +692,6 @@ mod tests {
         failed.fail(0x21).unwrap();
         assert_eq!(failed.snapshot().unwrap().lifecycle, CpuLifecycle::Failed);
         assert_eq!(failed.snapshot().unwrap().failure_reason, 0x21);
-    }
-
-    #[test]
-    fn every_cpu_stack_and_guard_range_is_private() {
-        let base = 0xffff_9000_0000_0000;
-        assert_eq!(
-            PerCpuStackLayout::arena_bytes(),
-            STACKS_PER_CPU_BYTES * H1_RUNTIME_CPU_CAPACITY as u64
-        );
-        let first = PerCpuStackLayout::from_arena(base, 0).unwrap();
-        let second = PerCpuStackLayout::from_arena(base, 1).unwrap();
-        assert!(first.ap_bootstrap.top <= second.interrupt_stacks[0].guard);
-        for layout in [first, second] {
-            let stacks = [
-                layout.interrupt_stacks[0],
-                layout.interrupt_stacks[1],
-                layout.interrupt_stacks[2],
-                layout.privilege_entry,
-                layout.terminal_reaper,
-                layout.ap_bootstrap,
-            ];
-            for pair in stacks.windows(2) {
-                assert_eq!(pair[0].top, pair[1].guard);
-            }
-            assert!(stacks.iter().all(|stack| {
-                stack.bottom - stack.guard == PAGE_SIZE
-                    && stack.guard.is_multiple_of(PAGE_SIZE)
-                    && stack.top.is_multiple_of(16)
-            }));
-        }
     }
 
     #[test]

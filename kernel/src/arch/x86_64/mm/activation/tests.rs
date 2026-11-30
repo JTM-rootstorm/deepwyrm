@@ -2338,7 +2338,12 @@ fn kernel_execution_root_isolated_from_process_bindings_and_switches_both_direct
             kernel,
             &mut switches,
         )
-        .unwrap_or_else(|failure| panic!("kernel-to-Process switch failed: {:?}", failure.error()));
+        .unwrap_or_else(|failure| {
+            panic!(
+                "kernel-to-Process switch failed: {:?}",
+                failure.into_parts().0
+            )
+        });
     assert!(child.selects_exact(cpu, child_process, child_space));
     assert_eq!(
         switches.roots,

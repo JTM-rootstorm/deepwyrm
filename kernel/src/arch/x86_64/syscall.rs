@@ -21,35 +21,21 @@ pub(crate) use boundary_tokens::{BoundKernelStack, SafePointClear};
 #[cfg(any(test, all(target_os = "none", target_arch = "x86_64")))]
 pub(crate) use guard_free::{CarrierRelease, GuardFree};
 
-#[allow(
-    unused_imports,
-    reason = "E4 return validation is consumed by E5 mapping-aware syscall adapters and E7 userspace entry"
+#[cfg_attr(
+    not(deepwyrm_production_product),
+    allow(
+        unused_imports,
+        reason = "the host library build has no user of UserReturnMappingValidation's path: the kernel target's serve uses it"
+    )
 )]
 pub(crate) use frame::{
-    ProcessUserReturnMappingValidation, RawCpl3TimerReturnFrame, RawSyscallFrame,
-    RawUserReturnContext, USER_CODE_SELECTOR, USER_DATA_SELECTOR, UserReturnError,
-    UserReturnMappingValidation, ValidatedUserReturn, is_lower_canonical_user_address,
-    sanitize_user_rflags,
+    ProcessUserReturnMappingValidation, RawCpl3TimerReturnFrame, RawSyscallFrame, UserReturnError,
+    UserReturnMappingValidation, ValidatedUserReturn,
 };
-#[allow(
-    unused_imports,
-    reason = "E4 MSR constants remain visible to target/source contract checks"
-)]
-pub(crate) use msr::{E4_FMASK, SyscallMsrPlan};
+#[cfg(test)]
+pub(crate) use frame::{USER_CODE_SELECTOR, USER_DATA_SELECTOR};
 
 #[cfg(all(target_os = "none", target_arch = "x86_64"))]
-#[allow(
-    unused_imports,
-    reason = "E4 exception-runtime binding is consumed by the later primordial/task runtime"
-)]
-pub(crate) use super::exceptions::{
-    UserExceptionBindError, UserExceptionBinding, UserExceptionHandler, bind_user_exception_handler,
-};
-#[cfg(all(target_os = "none", target_arch = "x86_64"))]
-#[allow(
-    unused_imports,
-    reason = "E4 target entry is wired into primordial runtime and E5 syscall adapters in later E work"
-)]
 pub(crate) use live::{
     SyscallInstallError, bind_current_thread_stack, bind_native_runtime_carrier_for_slot,
     bind_native_runtime_user_exception_handler, bind_running_native_runtime_carrier_for_slot,

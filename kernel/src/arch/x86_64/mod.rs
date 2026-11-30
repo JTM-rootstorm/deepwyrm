@@ -13,24 +13,33 @@ pub(crate) mod context;
 #[cfg(all(target_os = "none", target_arch = "x86_64"))]
 pub mod entry;
 pub mod exceptions;
-#[allow(
-    dead_code,
-    reason = "E2B's returning external-vector entry precedes E2C's q35 platform binding"
+#[cfg_attr(
+    not(deepwyrm_production_product),
+    allow(
+        dead_code,
+        reason = "the host library build has no interrupt entry: the kernel target's q35 platform binds and dispatches it"
+    )
 )]
 pub(crate) mod external_interrupt;
 pub mod gdt;
-#[allow(
-    dead_code,
-    reason = "H4 idle-wake publication is live-bound only after the shared scheduler carrier is enabled on a CPU"
+#[cfg_attr(
+    not(deepwyrm_production_product),
+    allow(
+        dead_code,
+        reason = "the host library build has no idle carrier: the kernel target's scheduler carrier and host tests use it"
+    )
 )]
 pub(crate) mod idle;
 pub mod idt;
 pub(crate) mod io_port;
 #[cfg(any(test, all(target_os = "none", target_arch = "x86_64")))]
 pub(crate) mod ioapic_live;
-#[allow(
-    dead_code,
-    reason = "H2/H3 fixed-IPI entry and transport precede root protocol/APIC ownership convergence"
+#[cfg_attr(
+    not(deepwyrm_production_product),
+    allow(
+        dead_code,
+        reason = "the host library build has no IPI transport: the kernel target binds and sends them"
+    )
 )]
 pub(crate) mod ipi;
 pub mod mm;
@@ -38,9 +47,12 @@ pub mod mm;
 pub(crate) mod pci_config;
 #[cfg(all(target_os = "none", target_arch = "x86_64"))]
 pub(crate) mod power;
-#[allow(
-    dead_code,
-    reason = "H2-D rendezvous ownership model precedes serialized live APIC transport integration"
+#[cfg_attr(
+    not(deepwyrm_production_product),
+    allow(
+        dead_code,
+        reason = "the host library build has no rendezvous: the kernel target's carrier and host tests use it"
+    )
 )]
 pub(crate) mod rendezvous;
 pub(crate) mod smp;
@@ -437,20 +449,36 @@ pub(crate) fn linked_terminal_reaper_stack_layout()
 /// Canonical H1 runtime CPU capacity. Firmware may describe more processors,
 /// but DW0 brings at most these four slots into the shared runtime.
 pub(crate) const H1_RUNTIME_CPU_SLOT_COUNT: usize = 4;
+#[cfg_attr(
+    not(deepwyrm_production_product),
+    allow(
+        dead_code,
+        reason = "the host library build does not resolve the kernel target's linker stack arena"
+    )
+)]
 pub(crate) const H1_RUNTIME_AP_BOOTSTRAP_STACK_SIZE: u64 = 64 * 1024;
-#[allow(
-    dead_code,
-    reason = "host integration builds do not resolve the target linker arena"
+#[cfg_attr(
+    not(deepwyrm_production_product),
+    allow(
+        dead_code,
+        reason = "the host library build does not resolve the kernel target's linker stack arena"
+    )
 )]
 const H1_RUNTIME_IST_STACK_SIZE: u64 = 16 * 1024;
-#[allow(
-    dead_code,
-    reason = "host integration builds do not consume target runtime slot members"
+#[cfg_attr(
+    not(deepwyrm_production_product),
+    allow(
+        dead_code,
+        reason = "the host library build does not resolve the kernel target's linker stack arena"
+    )
 )]
 const H1_RUNTIME_STACKS_PER_SLOT: usize = 6;
-#[allow(
-    dead_code,
-    reason = "host integration builds do not resolve the target linker arena"
+#[cfg_attr(
+    not(deepwyrm_production_product),
+    allow(
+        dead_code,
+        reason = "the host library build does not resolve the kernel target's linker stack arena"
+    )
 )]
 const H1_RUNTIME_CPU_SLOT_SIZE: u64 = 3 * (BASE_PAGE_SIZE + H1_RUNTIME_IST_STACK_SIZE)
     + BASE_PAGE_SIZE
@@ -462,6 +490,13 @@ const H1_RUNTIME_CPU_SLOT_SIZE: u64 = 3 * (BASE_PAGE_SIZE + H1_RUNTIME_IST_STACK
 
 /// Linker-backed private stack carriers for one runtime CPU. The early BSP
 /// carriers remain separate and are valid only until the BSP migrates here.
+#[cfg_attr(
+    not(deepwyrm_production_product),
+    allow(
+        dead_code,
+        reason = "the host library build does not resolve the kernel target's linker stack arena"
+    )
+)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct RuntimeCpuStackLayout {
     pub(crate) interrupt_stacks: [crate::memory::kernel_stack::KernelStackBounds; 3],
@@ -470,11 +505,14 @@ pub(crate) struct RuntimeCpuStackLayout {
     pub(crate) ap_bootstrap: crate::memory::kernel_stack::KernelStackBounds,
 }
 
-impl RuntimeCpuStackLayout {
-    #[allow(
+#[cfg_attr(
+    not(deepwyrm_production_product),
+    allow(
         dead_code,
-        reason = "host integration builds do not consume target runtime slot members"
-    )]
+        reason = "the host library build does not resolve the kernel target's linker stack arena"
+    )
+)]
+impl RuntimeCpuStackLayout {
     pub(crate) const fn stacks(
         self,
     ) -> [crate::memory::kernel_stack::KernelStackBounds; H1_RUNTIME_STACKS_PER_SLOT] {
@@ -489,18 +527,24 @@ impl RuntimeCpuStackLayout {
     }
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-#[allow(
-    dead_code,
-    reason = "host integration builds retain the bounded parser for source-contract coverage"
+#[cfg_attr(
+    not(deepwyrm_production_product),
+    allow(
+        dead_code,
+        reason = "the host library build does not resolve the kernel target's linker stack arena"
+    )
 )]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum RuntimeCpuStackLayoutError {
     InvalidGeometry,
 }
 
-#[allow(
-    dead_code,
-    reason = "host integration builds do not resolve the target linker arena"
+#[cfg_attr(
+    not(deepwyrm_production_product),
+    allow(
+        dead_code,
+        reason = "the host library build does not resolve the kernel target's linker stack arena"
+    )
 )]
 fn next_runtime_stack(
     cursor: &mut u64,
@@ -521,9 +565,12 @@ fn next_runtime_stack(
 
 /// Derives all runtime CPU carriers from the two linker boundaries without
 /// unchecked indexing or pointer arithmetic.
-#[allow(
-    dead_code,
-    reason = "host integration builds do not resolve the target linker arena"
+#[cfg_attr(
+    not(deepwyrm_production_product),
+    allow(
+        dead_code,
+        reason = "the host library build does not resolve the kernel target's linker stack arena"
+    )
 )]
 pub(crate) fn runtime_cpu_stack_layout_from_arena(
     arena_start: u64,

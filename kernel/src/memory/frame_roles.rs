@@ -958,26 +958,15 @@ impl RoleTableLayout {
 /// caller that maps pages one at a time onto another address space (DMA).
 pub(crate) trait ObjectPages {
     /// The physical page at `object_offset` of the backing `cursor` walks,
-    /// or `None` when the backing does not hold that page or refuses a
-    /// writable use.
-    fn object_page(
-        &self,
-        cursor: &mut BackingCursor,
-        object_offset: u64,
-        writable: bool,
-    ) -> Option<u64>;
+    /// or `None` when the backing does not hold that page.
+    fn object_page(&self, cursor: &mut BackingCursor, object_offset: u64) -> Option<u64>;
 }
 
 impl<const RANGE_CAPACITY: usize, const ROLE_CAPACITY: usize> ObjectPages
     for FrameRoleManager<RANGE_CAPACITY, ROLE_CAPACITY>
 {
-    fn object_page(
-        &self,
-        cursor: &mut BackingCursor,
-        object_offset: u64,
-        writable: bool,
-    ) -> Option<u64> {
-        self.resolve_at(cursor, object_offset, writable)
+    fn object_page(&self, cursor: &mut BackingCursor, object_offset: u64) -> Option<u64> {
+        self.resolve_at(cursor, object_offset)
             .ok()
             .map(|page| page.physical_start)
     }

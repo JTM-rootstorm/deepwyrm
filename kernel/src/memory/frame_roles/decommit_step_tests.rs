@@ -140,7 +140,7 @@ fn resolved(
         .iter()
         .map(|&page| {
             roles
-                .resolve_at(&mut cursor, page * PAGE, false)
+                .resolve_at(&mut cursor, page * PAGE)
                 .map(|segment| segment.physical_start)
         })
         .collect()
@@ -274,7 +274,7 @@ fn a_decommit_across_leaves_leaves_its_range_absent_and_the_pages_around_it_comm
     assert_eq!(roles.check_invariants(), Ok(()));
     for page in 290..1110 {
         let found = roles
-            .resolve_object_page(backing, page * PAGE, false)
+            .resolve_object_page(backing, page * PAGE)
             .map(|segment| segment.physical_start);
         if (300..1100).contains(&page) {
             assert_eq!(found, Err(FrameRoleError::Absent), "page {page}");

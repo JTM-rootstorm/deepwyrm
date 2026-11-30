@@ -98,10 +98,6 @@ mod user_access;
 mod large_serve;
 #[cfg(any(test, all(target_os = "none", target_arch = "x86_64")))]
 use crate::arch::x86_64::syscall::GuardFree;
-#[allow(
-    unused_imports,
-    reason = "I0 root-binding typestates are consumed by the integrated carrier and focused host models"
-)]
 #[cfg(any(test, all(target_os = "none", target_arch = "x86_64")))]
 pub(crate) use address_space::{
     ActiveKernelExecutionRoot, ActiveRootSelection, AddressSpaceRootBindings,
@@ -363,13 +359,6 @@ pub(crate) struct DeepRootBuildFailure {
     error: DeepRootBuildError,
 }
 
-#[cfg(all(target_os = "none", target_arch = "x86_64"))]
-impl DeepRootBuildFailure {
-    pub(crate) const fn error(&self) -> &DeepRootBuildError {
-        &self.error
-    }
-}
-
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct ActivationCpuState {
     processor_id: u8,
@@ -400,7 +389,6 @@ pub(crate) struct ActivationCpuState {
 #[derive(Debug, Eq, PartialEq)]
 pub(crate) enum ActivationPrepareError<E> {
     FrameRole(FrameRoleError),
-    Root(AddressError),
     WrongProcessorState,
     WrongControlState,
     ActiveRootReused,
@@ -639,7 +627,6 @@ pub(crate) enum LiveActivationError {
     Transition,
     Graph,
     InvalidKernelLayout,
-    KernelRoles(FrameRoleError),
 }
 
 #[cfg(all(target_os = "none", target_arch = "x86_64"))]
@@ -918,6 +905,7 @@ impl<I: ActiveScratchIo> ActiveScratchTarget<I> {
         ((self.scratch.window_page >> 12) & 0x1ff) as usize
     }
 
+    #[cfg(test)]
     fn scratch_control_index(&self) -> usize {
         ((self.scratch.control_page >> 12) & 0x1ff) as usize
     }
@@ -2222,21 +2210,6 @@ impl<'root, const RANGE_CAPACITY: usize, const ROLE_CAPACITY: usize>
         self.kernel_execution_roots.commit_entry(executed)
     }
 
-    /// Audited Process->CPU-kernel-root transition. The move-only Process
-    /// selection is consumed; callers must retain the returned kernel token
-    /// before performing any reaper work.
-    pub(crate) fn enter_kernel_execution_root(
-        &self,
-        active: ActiveRootSelection,
-    ) -> Result<ActiveKernelExecutionRoot, (RootBindingError, ActiveRootSelection)> {
-        let kernel = match self.kernel_execution_root(active.cpu()) {
-            Ok(kernel) => kernel,
-            Err(error) => return Err((error, active)),
-        };
-        self.root_bindings
-            .activate_kernel_execution_root(kernel, active, &mut LiveRootSwitchTarget)
-    }
-
     pub(crate) fn prepare_kernel_execution_root_switch(
         &self,
         active: ActiveRootSelection,
@@ -2249,45 +2222,12 @@ impl<'root, const RANGE_CAPACITY: usize, const ROLE_CAPACITY: usize>
             .prepare_kernel_execution_root_switch(kernel, active)
     }
 
-    pub(crate) fn execute_kernel_execution_root_switch(
-        prepared: PreparedKernelExecutionRootSwitch,
-    ) -> Result<ExecutedKernelExecutionRootSwitch, (RootBindingError, ActiveRootSelection)> {
-        prepared.execute(&mut LiveRootSwitchTarget)
-    }
-
     pub(crate) fn commit_kernel_execution_root_switch(
         &self,
         executed: ExecutedKernelExecutionRootSwitch,
     ) -> ActiveKernelExecutionRoot {
         self.root_bindings
             .commit_kernel_execution_root_switch(executed)
-    }
-
-    /// Reserves a distinct child PML4, initializes only its supervisor half
-    /// from the typed primordial kernel-half borrow, then publishes the exact
-    /// portable-key/Process binding. Every failure before root publication
-    /// returns the allocation to the role manager.
-    #[allow(
-        unsafe_code,
-        reason = "the committed typed PML4 grant becomes one linearly owned PageTableRoot"
-    )]
-    pub(crate) fn reserve_child_address_space(
-        &mut self,
-        process: crate::task::ProcessKey,
-        address_space: crate::memory::address_region::AddressSpaceKey,
-    ) -> Result<(), RootBindingError> {
-        let mut scratch = self
-            .target
-            .current_scratch_target()
-            .map_err(|_| RootBindingError::CpuMismatch)?;
-        reserve_child_address_space_parts(
-            &self.root,
-            &mut self.root_bindings,
-            self.target.roles,
-            &mut scratch,
-            process,
-            address_space,
-        )
     }
 
     pub(crate) fn prepare_process_root_selection(
@@ -2320,12 +2260,6 @@ impl<'root, const RANGE_CAPACITY: usize, const ROLE_CAPACITY: usize>
     ) -> Result<PreparedProcessRootSwitch, RootSelectionFailure> {
         self.root_bindings
             .prepare_selection_switch(prepared, previous)
-    }
-
-    pub(crate) fn execute_process_root_switch(
-        prepared: PreparedProcessRootSwitch,
-    ) -> Result<ExecutedProcessRootSwitch, RootSelectionFailure> {
-        prepared.execute(&mut LiveRootSwitchTarget)
     }
 
     pub(crate) fn commit_process_root_switch(
@@ -2362,12 +2296,6 @@ impl<'root, const RANGE_CAPACITY: usize, const ROLE_CAPACITY: usize>
     ) -> Result<PreparedKernelToProcessRootSwitch, KernelRootSelectionFailure> {
         self.root_bindings
             .prepare_from_kernel_execution_root_switch(prepared, previous)
-    }
-
-    pub(crate) fn execute_from_kernel_execution_root_switch(
-        prepared: PreparedKernelToProcessRootSwitch,
-    ) -> Result<ExecutedKernelToProcessRootSwitch, KernelRootSelectionFailure> {
-        prepared.execute(&mut LiveRootSwitchTarget)
     }
 
     pub(crate) fn commit_from_kernel_execution_root_switch(
@@ -2981,6 +2909,7 @@ impl<A> ActiveDeepPaging<A> {
         &self.root
     }
 
+    #[cfg(test)]
     pub(crate) const fn identity(&self) -> TableIdentity {
         self.identity
     }
@@ -3055,7 +2984,6 @@ fn prepare_activation<H, T: Cr3ActivationTarget<H>>(
     if let Err(error) = InactiveDeepRoot::validate(&root, identity, capabilities, cpu) {
         let error = match error {
             ActivationPrepareError::FrameRole(error) => ActivationPrepareError::FrameRole(error),
-            ActivationPrepareError::Root(error) => ActivationPrepareError::Root(error),
             ActivationPrepareError::WrongProcessorState => {
                 ActivationPrepareError::WrongProcessorState
             }

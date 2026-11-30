@@ -511,7 +511,7 @@ fn with_bootstrap_local_apic<T>(
 #[cfg(deepwyrm_dw1e_platform)]
 #[deny(
     dead_code,
-    reason = "`time` allows dead code crate-wide; if this goes unused on the q35 platform, every kernel-target build fails, the production warning gate included"
+    reason = "if this goes unused on the q35 platform, every kernel-target build fails, not only the production warning gate"
 )]
 pub(crate) fn q35_bsp_vector_is_clear() -> Result<bool, LiveTimeError> {
     with_bootstrap_local_apic(|controller, registers| {
@@ -525,7 +525,7 @@ pub(crate) fn q35_bsp_vector_is_clear() -> Result<bool, LiveTimeError> {
 #[cfg(deepwyrm_dw1e_platform)]
 #[deny(
     dead_code,
-    reason = "`time` allows dead code crate-wide; if this goes unused on the q35 platform, every kernel-target build fails, the production warning gate included"
+    reason = "if this goes unused on the q35 platform, every kernel-target build fails, not only the production warning gate"
 )]
 pub(crate) fn q35_current_cpu_is_bsp() -> Result<bool, LiveTimeError> {
     Ok(installed_current_cpu_index()? == CpuIndex::BOOTSTRAP)

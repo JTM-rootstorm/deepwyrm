@@ -215,6 +215,7 @@ pub(crate) trait PrimordialConstructionBackend {
 
 /// Builds the complete primordial process without crossing the externally
 /// observable boundary until the final backend commit.
+#[cfg(test)]
 pub(crate) fn construct_primordial<B, I>(
     plan: &PrimordialElfLoadPlan,
     bootstrap: &[u8],
@@ -786,6 +787,7 @@ pub(crate) fn validate_resource_primordial_retirement_facts<B: PrimordialComplet
     validate_primordial_retirement_facts_with_ready(backend, &RESOURCE_READY_BYTES)
 }
 
+#[cfg(test)]
 fn validate_primordial_retirement_facts_with_ready<B: PrimordialCompletionBackend>(
     backend: &mut B,
     expected_ready: &[u8; 40],

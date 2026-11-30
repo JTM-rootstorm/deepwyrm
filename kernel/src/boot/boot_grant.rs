@@ -48,10 +48,6 @@ pub(crate) struct BootResourceGrant {
 
 impl BootResourceGrant {
     #[cfg(test)]
-    #[allow(
-        dead_code,
-        reason = "only host tests use this; the former selector-30 runtime was its other consumer"
-    )]
     pub(crate) const fn descriptor(self) -> BootResourceDescriptor {
         self.descriptor
     }
@@ -130,14 +126,17 @@ impl BootResourceGrants {
     }
 
     #[cfg(test)]
-    #[allow(
-        dead_code,
-        reason = "only host tests use this; the former selector-30 runtime was its other consumer"
-    )]
     pub(crate) const fn len(self) -> usize {
         self.count
     }
 
+    #[cfg_attr(
+        not(deepwyrm_production_product),
+        allow(
+            dead_code,
+            reason = "the host library build has no caller: the kernel target's primordial runtime asks it"
+        )
+    )]
     pub(crate) const fn is_empty(self) -> bool {
         self.count == 0
     }
@@ -155,10 +154,6 @@ impl BootResourceGrants {
     }
 
     #[cfg(test)]
-    #[allow(
-        dead_code,
-        reason = "only host tests use this; the former selector-30 runtime was its other consumer"
-    )]
     pub(crate) fn grant(self, index: usize) -> Option<BootResourceGrant> {
         if index >= self.count {
             return None;
@@ -167,11 +162,14 @@ impl BootResourceGrants {
     }
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-#[allow(
-    dead_code,
-    reason = "owner binding is consumed by the freestanding primordial profile"
+#[cfg_attr(
+    not(deepwyrm_production_product),
+    allow(
+        dead_code,
+        reason = "the host library build has no owner binding: the kernel target's primordial runtime raises these"
+    )
 )]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[cfg(deepwyrm_integrated)]
 pub(crate) enum BootResourceLeaseError {
     OwnerAlreadyBound,
@@ -216,12 +214,15 @@ pub(crate) struct BootResourceGrantAuthority {
     state: SpinMutex<BootResourceGrantAuthorityState>,
 }
 
+#[cfg_attr(
+    not(deepwyrm_production_product),
+    allow(
+        dead_code,
+        reason = "the host library build has no caller: the kernel target's primordial runtime builds and binds the authority"
+    )
+)]
 #[cfg(deepwyrm_integrated)]
 impl BootResourceGrantAuthority {
-    #[allow(
-        dead_code,
-        reason = "constructed by the freestanding primordial runtime and focused host tests"
-    )]
     pub(crate) fn new(grants: BootResourceGrants) -> Self {
         Self {
             state: SpinMutex::new(BootResourceGrantAuthorityState {
@@ -232,18 +233,10 @@ impl BootResourceGrantAuthority {
         }
     }
 
-    #[allow(
-        dead_code,
-        reason = "consumed by the freestanding primordial profile selector"
-    )]
     pub(crate) fn has_grants(&self) -> bool {
         !self.state.lock().grants.is_empty()
     }
 
-    #[allow(
-        dead_code,
-        reason = "bound by the freestanding primordial resource-domain constructor"
-    )]
     pub(crate) fn bind_owner(
         &self,
         key: TaskGroupKey,
@@ -273,10 +266,6 @@ impl BootResourceGrantAuthority {
 
     /// Returns the one-shot resource-domain owner only after every boot grant
     /// has completed its typed finalization and returned to `Available`.
-    #[allow(
-        dead_code,
-        reason = "terminal owner release is consumed by the freestanding primordial runtime"
-    )]
     pub(crate) fn take_owner_if_all_grants_available(
         &self,
     ) -> Result<InternalRef, BootResourceLeaseError> {
@@ -406,10 +395,6 @@ impl BootResourceGrantAuthority {
     }
 
     #[cfg(test)]
-    #[allow(
-        dead_code,
-        reason = "only host tests use this; the former selector-30 runtime was its other consumer"
-    )]
     pub(crate) fn state_for(&self, resource_id: u64) -> Option<(u64, BootResourceGrantState)> {
         let state = self.state.lock();
         state.grants.grants[..state.grants.count]

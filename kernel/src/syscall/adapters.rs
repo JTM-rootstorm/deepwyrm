@@ -1890,10 +1890,6 @@ pub(crate) fn device_resource_claim<
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-#[allow(
-    dead_code,
-    reason = "D5 host injection exercises the two sides of the public-handle commit boundary"
-)]
 enum DeviceResourceClaimCommitFailure {
     Publication,
     PostPublication,
@@ -3037,7 +3033,7 @@ pub(crate) fn dma_map<
         let offset = page
             .checked_mul(crate::memory::object::PAGE_SIZE)
             .and_then(|bytes| bytes.checked_add(range.object_offset()))?;
-        object_pages.object_page(&mut cursor, offset, device.write)
+        object_pages.object_page(&mut cursor, offset)
     };
     match dma.map(
         resource_id,

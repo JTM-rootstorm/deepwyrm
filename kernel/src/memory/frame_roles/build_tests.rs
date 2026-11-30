@@ -254,11 +254,11 @@ fn refused<const R: usize, const S: usize>(
     let root = BackingIdentity(allocation.head);
     for page in [0, allocation.pages() - 1] {
         assert_eq!(
-            roles.resolve_object_page(root, page * PAGE, false),
+            roles.resolve_object_page(root, page * PAGE),
             Err(FrameRoleError::WrongRole)
         );
     }
-    assert!(roles.validate_object_range(root, 0, PAGE, false).is_err());
+    assert!(roles.validate_object_range(root, 0, PAGE).is_err());
     assert!(!roles.is_on_demand(root));
     assert_eq!(
         roles.commit_on_demand_page(root, 0),
@@ -327,7 +327,7 @@ fn sixteen_runs_are_a_chain_after_the_first_hold_and_seventeen_build() {
     assert_eq!(roles.check_invariants(), Ok(()));
     let root = BackingIdentity(allocation.head);
     assert_eq!(
-        roles.resolve_object_page(root, 0, false),
+        roles.resolve_object_page(root, 0),
         Err(FrameRoleError::WrongRole)
     );
     let grant = zeroed(&mut roles, allocation);
@@ -335,7 +335,7 @@ fn sixteen_runs_are_a_chain_after_the_first_hold_and_seventeen_build() {
     let frames: BTreeSet<u64> = (0..17)
         .map(|page| {
             roles
-                .resolve_object_page(grant.identity(), page * PAGE, false)
+                .resolve_object_page(grant.identity(), page * PAGE)
                 .unwrap()
                 .physical_start
         })
@@ -411,7 +411,7 @@ fn a_step_stops_at_its_page_limit_splitting_long_runs_from_their_end() {
         .step_by(7)
         .map(|page| {
             roles
-                .resolve_object_page(grant.identity(), page * PAGE, false)
+                .resolve_object_page(grant.identity(), page * PAGE)
                 .unwrap()
                 .physical_start
         })
@@ -624,7 +624,7 @@ fn free_owed(roles: &mut Small, owed: OwedBacking, budget: u64) -> u64 {
         assert!(next > cursor, "a step makes progress");
         assert_eq!(roles.check_invariants(), Ok(()));
         assert_eq!(
-            roles.resolve_object_page(backing, (pages - 1) * PAGE, false),
+            roles.resolve_object_page(backing, (pages - 1) * PAGE),
             Err(FrameRoleError::WrongRole)
         );
         cursor = next;
@@ -688,7 +688,7 @@ fn an_allocation_abandoned_at_each_stage_owes_only_what_is_linked() {
                 assert!(stage >= 2);
                 // Being freed: nothing resolves it, nothing commits to it.
                 assert_eq!(
-                    roles.resolve_object_page(owed.identity(), 0, false),
+                    roles.resolve_object_page(owed.identity(), 0),
                     Err(FrameRoleError::WrongRole)
                 );
                 assert!(!roles.is_on_demand(owed.identity()));
