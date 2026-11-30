@@ -487,6 +487,54 @@ impl Buddy {
         Ok(unsafe { self.take(ranges, found, position, page_count) })
     }
 
+    /// The first 2^`order` pages of the head block of the smallest
+    /// non-empty order at or above `order` (DW2 §18.2): aligned to 2^`order`
+    /// pages by absolute page number, since every block is aligned to its
+    /// own size (I1). Never less than asked: refused when no block of at
+    /// least `order` is free.
+    ///
+    /// # Safety
+    ///
+    /// `ranges` is the slice of initial ranges the buddy was seeded with:
+    /// the same length as `bases` and the same contents.
+    #[allow(
+        dead_code,
+        reason = "DW2 M10 step 1: used from step 3, through the large serve's commit"
+    )]
+    pub(super) unsafe fn allocate_aligned(
+        &mut self,
+        ranges: &[PageRange],
+        order: u32,
+    ) -> Result<PageRange, PhysicalMemoryError> {
+        debug_assert_eq!(ranges.len(), self.bases.len());
+        if order > MAX_ORDER {
+            return Err(PhysicalMemoryError::NoFramesAvailable);
+        }
+        let available = self.nonempty >> order;
+        if available == 0 {
+            return Err(PhysicalMemoryError::NoFramesAvailable);
+        }
+        let found = order + available.trailing_zeros();
+        // SAFETY: `nonempty` has no bit at or above BUDDY_ORDERS (I3), so
+        // `found <= MAX_ORDER`.
+        let position = unsafe { *self.heads.get_unchecked(found as usize) } as usize - 1;
+        // SAFETY: bit `found` of `nonempty` is set, so its head is a listed
+        // block of order `found >= order`, which holds 2^`order` pages (I3);
+        // `ranges` is the seeded slice (caller).
+        let run = unsafe { self.take(ranges, found, position, 1_u64 << order) };
+        debug_assert!((run.start / BASE_PAGE_SIZE).is_multiple_of(1_u64 << order));
+        Ok(run)
+    }
+
+    /// Whether a free block of at least `order` exists.
+    #[allow(
+        dead_code,
+        reason = "DW2 M10 step 1: used from step 3, through the large serve's admission"
+    )]
+    pub(super) const fn has_free_order(&self, order: u32) -> bool {
+        order <= MAX_ORDER && self.nonempty >> order != 0
+    }
+
     /// `page_count` is non-zero and its byte length does not overflow;
     /// `ceiling` is already bounded by the physical limit.
     ///

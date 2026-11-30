@@ -7,13 +7,16 @@
 //! identity of a child node or, at level 0, of the frames holding that
 //! page; zero is empty, and no identity is zero. Under an on-demand root a
 //! level-0 entry names a committed page of exactly one page at exactly its
-//! place; under an eager root it names the run holding the page, whose
+//! place, or the large run of its leaf, which every entry of that leaf
+//! names (DW2 §18.1 decision 3, `large.rs`); under an eager root it names
+//! the run holding the page, whose
 //! place is the run's first object page, so a run of n pages is named by n
 //! entries. Every step checks the entry's role against the root (`owner`)
 //! and the place it must hold, so a stale, foreign or misplaced entry fails
 //! as a chain walk does. Pages and nodes are added only through `&mut
 //! self`, each zeroed before any entry names it.
 
+use super::large::{EntryRule, IndexCount, LARGE_PAGES};
 use super::*;
 
 /// Entries per index node.
@@ -95,6 +98,23 @@ pub(crate) trait IndexMemory: Sync {
     ///
     /// The caller must own the page exclusively and no mapping may name it.
     unsafe fn zero(&self, page: u64) -> bool;
+
+    /// Zeroes the `pages` base pages from physical `start`, as
+    /// [`Self::zero`] does each, or returns `false` (DW2 §18.2: a large
+    /// run). By default, one [`Self::zero`] per page, in order.
+    ///
+    /// # Safety
+    ///
+    /// [`Self::zero`]'s, for every page of the run.
+    unsafe fn zero_run(&self, start: u64, pages: u64) -> bool {
+        (0..pages).all(|page| {
+            page.checked_mul(BASE_PAGE_SIZE)
+                .and_then(|offset| start.checked_add(offset))
+                // SAFETY: the caller owns every page of the run exclusively
+                // and no mapping names one (this function's contract).
+                .is_some_and(|address| unsafe { self.zero(address) })
+        })
+    }
 }
 
 /// What an index root's backing is (DW2 §12.10 part 2 item 1).
@@ -232,21 +252,21 @@ pub(super) struct Taken {
 
 /// A validated step of a walk from the root.
 #[derive(Clone, Copy)]
-struct IndexStep {
+pub(super) struct IndexStep {
     /// The node holding the entry.
-    node: u64,
+    pub(super) node: u64,
     /// The node's identity: [`FrameRoleIdentity::EMPTY`] for the root.
-    identity: FrameRoleIdentity,
-    entry: usize,
-    level: u8,
+    pub(super) identity: FrameRoleIdentity,
+    pub(super) entry: usize,
+    pub(super) level: u8,
     /// The first object page the entry covers.
-    first_page: u64,
+    pub(super) first_page: u64,
 }
 
 /// The steps an index walk took, and the frames it reached, if any: their
 /// identity, their run and the object page the run starts at (the page
 /// itself under an on-demand root).
-type IndexWalk = (
+pub(super) type IndexWalk = (
     [Option<IndexStep>; INDEX_MAX_LEVELS as usize],
     Option<(FrameRoleIdentity, PageRange, u64)>,
 );
@@ -343,17 +363,19 @@ impl<const RANGE_CAPACITY: usize, const ROLE_CAPACITY: usize>
     }
 
     /// The entry `raw` names, checked to hold `role` under the root
-    /// `owner`: a node, or a page of an on-demand root, is one page at
-    /// exactly `place`; a run of an eager root (`run`) starts at or below
-    /// the object page `place` and holds it (DW2 §12.10 part 2 item 2).
+    /// `owner` and to be placed as `rule` requires at `place`: a node, or a
+    /// page, is one page at exactly `place`; a run of an eager root starts
+    /// at or below the object page `place` and holds it (DW2 §12.10 part 2
+    /// item 2); an on-demand entry is either, or the large run holding
+    /// `place` (DW2 §18.1 decision 3).
     #[inline]
-    fn index_entry(
+    pub(super) fn index_entry(
         &self,
         owner: FrameRoleIdentity,
         raw: u64,
         node: bool,
         place: u64,
-        run: bool,
+        rule: EntryRule,
     ) -> Result<(FrameRoleIdentity, PageRange, IndexEntryLink), FrameRoleError> {
         let identity = FrameRoleIdentity {
             domain: self.domain,
@@ -364,14 +386,7 @@ impl<const RANGE_CAPACITY: usize, const ROLE_CAPACITY: usize>
             .filter(|facts| facts.node == node)
             .ok_or(FrameRoleError::WrongRole)?;
         let link = facts.link;
-        let placed = if run {
-            place
-                .checked_sub(link.place)
-                .is_some_and(|offset| offset < facts.range.page_count())
-        } else {
-            link.place == place && facts.range.page_count() == 1
-        };
-        if link.owner != owner.raw || !placed {
+        if link.owner != owner.raw || !rule.places(link.place, facts.range, place) {
             return Err(FrameRoleError::WrongRole);
         }
         Ok((identity, facts.range, link))
@@ -381,7 +396,7 @@ impl<const RANGE_CAPACITY: usize, const ROLE_CAPACITY: usize>
     /// Returns the steps taken down to the deepest node that exists, and
     /// the frames holding the page if the walk reached them. Under an eager
     /// root every page has an entry, so an empty one is refused.
-    fn index_walk(
+    pub(super) fn index_walk(
         &self,
         head: FrameRoleIdentity,
         page: u64,
@@ -428,11 +443,17 @@ impl<const RANGE_CAPACITY: usize, const ROLE_CAPACITY: usize>
                 return Ok((steps, None));
             }
             if level == 0 {
-                let (identity, range, link) = self.index_entry(head, raw, false, page, eager)?;
+                let (identity, range, link) =
+                    self.index_entry(head, raw, false, page, EntryRule::leaf(eager))?;
                 return Ok((steps, Some((identity, range, link.place))));
             }
-            let (identity, range, _) =
-                self.index_entry(head, raw, true, node_place(first_page, level - 1), false)?;
+            let (identity, range, _) = self.index_entry(
+                head,
+                raw,
+                true,
+                node_place(first_page, level - 1),
+                EntryRule::Page,
+            )?;
             node = range.start;
             node_identity = identity;
             node_first = first_page;
@@ -476,7 +497,7 @@ impl<const RANGE_CAPACITY: usize, const ROLE_CAPACITY: usize>
                     return Err(FrameRoleError::Absent);
                 }
             } else if let Ok((identity, range, link)) =
-                self.index_entry(head, raw, false, page, eager)
+                self.index_entry(head, raw, false, page, EntryRule::leaf(eager))
             {
                 cursor.run = identity;
                 cursor.run_page = link.place;
@@ -642,9 +663,11 @@ impl<const RANGE_CAPACITY: usize, const ROLE_CAPACITY: usize>
     ) -> Result<Option<OnDemandCommit>, FrameRoleError> {
         let head = backing.0;
         let (steps, found) = self.index_walk(head, page, RootUse::OnDemand)?;
-        if let Some((_, range, _)) = found {
+        if let Some((_, range, place)) = found {
+            // A page or, inside a large run, its page of the run; the walk
+            // checked `place <= page` inside it.
             return Ok(Some(OnDemandCommit {
-                physical_start: range.start,
+                physical_start: range.start + (page - place) * BASE_PAGE_SIZE,
                 frames: 0,
             }));
         }
@@ -809,6 +832,17 @@ impl<const RANGE_CAPACITY: usize, const ROLE_CAPACITY: usize>
         head: FrameRoleIdentity,
         wanted: RootUse,
     ) -> Result<u64, FrameRoleError> {
+        self.index_counts(head, wanted).map(|count| count.slots)
+    }
+
+    /// [`Self::index_count`]'s count as role slots and as frames: a large
+    /// run is one slot and 512 frames (DW2 §18.2); every other entry
+    /// counted is one of each.
+    pub(super) fn index_counts(
+        &self,
+        head: FrameRoleIdentity,
+        wanted: RootUse,
+    ) -> Result<IndexCount, FrameRoleError> {
         let (root_range, root) = self.index_root(head, wanted)?;
         let memory = self.memory()?;
         let mut runs = (root.state != IndexRootState::OnDemand).then_some(RunScan {
@@ -844,9 +878,9 @@ impl<const RANGE_CAPACITY: usize, const ROLE_CAPACITY: usize>
         first_page: u64,
         pages: u64,
         runs: &mut Option<RunScan>,
-    ) -> Result<u64, FrameRoleError> {
+    ) -> Result<IndexCount, FrameRoleError> {
         let span = entry_span(level);
-        let mut frames = 0_u64;
+        let mut frames = IndexCount::default();
         for entry in 0..INDEX_FANOUT as usize {
             let raw = memory.read(node, entry);
             if raw == 0 {
@@ -864,12 +898,31 @@ impl<const RANGE_CAPACITY: usize, const ROLE_CAPACITY: usize>
                         }
                     }
                     None => {
-                        self.index_entry(head, raw, false, entry_first, false)?;
+                        let (_, range, _) = self.index_entry(
+                            head,
+                            raw,
+                            false,
+                            entry_first,
+                            EntryRule::PageOrLarge,
+                        )?;
+                        if range.page_count() == LARGE_PAGES {
+                            // The whole leaf names it: one slot, its frames.
+                            Self::check_large_leaf(memory, node, entry, raw, entry_first, pages)?;
+                            return Ok(IndexCount {
+                                slots: 1,
+                                frames: LARGE_PAGES,
+                            });
+                        }
                     }
                 }
             } else {
-                let (_, range, _) =
-                    self.index_entry(head, raw, true, node_place(entry_first, level - 1), false)?;
+                let (_, range, _) = self.index_entry(
+                    head,
+                    raw,
+                    true,
+                    node_place(entry_first, level - 1),
+                    EntryRule::Page,
+                )?;
                 frames += self.index_count_node(
                     memory,
                     head,
@@ -880,7 +933,10 @@ impl<const RANGE_CAPACITY: usize, const ROLE_CAPACITY: usize>
                     runs,
                 )?;
             }
-            frames += 1;
+            frames += IndexCount {
+                slots: 1,
+                frames: 1,
+            };
         }
         Ok(frames)
     }
@@ -908,7 +964,7 @@ impl<const RANGE_CAPACITY: usize, const ROLE_CAPACITY: usize>
                 Err(FrameRoleError::WrongRole)
             };
         }
-        let (_, range, link) = self.index_entry(head, raw, false, page, true)?;
+        let (_, range, link) = self.index_entry(head, raw, false, page, EntryRule::EagerRun)?;
         let starts_here = link.place == page;
         let fits = if scan.seen {
             starts_here && scan.run_end == page
@@ -930,13 +986,15 @@ impl<const RANGE_CAPACITY: usize, const ROLE_CAPACITY: usize>
     /// pages, the weight its object is charged (DW2 M6 §8.4). An eager root
     /// is refused.
     pub(crate) fn on_demand_frames(&self, backing: BackingIdentity) -> Result<u64, FrameRoleError> {
-        Ok(self.index_count(backing.0, RootUse::OnDemand)? + 1)
+        Ok(self.index_counts(backing.0, RootUse::OnDemand)?.frames + 1)
     }
 
     /// Frees the committed pages of the on-demand backing in object pages
     /// `[start, end)` (clamped to the object), visiting at most `budget`
     /// index entries: a committed page, or an absent entry, whose whole span
-    /// is skipped at once. Nodes stay. Returns the first page not examined,
+    /// is skipped at once, or a large run, freed whole when the range covers
+    /// it and otherwise split or, without free role slots, skipped (DW2
+    /// §18.1 decision 5; one visit). Nodes stay. Returns the first page not examined,
     /// the pages freed and the entries visited (DW2 §10.9 item 5). An eager
     /// root is refused. A leaf is walked to once, and its entries from the
     /// cursor are read from it directly (DW2 §12.12 item 5).
@@ -964,6 +1022,20 @@ impl<const RANGE_CAPACITY: usize, const ROLE_CAPACITY: usize>
                 .flatten()
                 .last()
                 .ok_or(FrameRoleError::InvariantViolation)?;
+            // A large run: freed whole, split, or skipped, one visit; a
+            // split leaves the cursor for the next walk (DW2 §18.1 decision
+            // 5). A leaf holding a large run holds nothing else, so the
+            // leaf loop below never meets one.
+            if let Some((identity, range, place)) = found
+                && range.page_count() == LARGE_PAGES
+            {
+                visited += 1;
+                let (next, pages) =
+                    self.decommit_large(memory, head, deepest.node, identity, place, cursor, end);
+                freed += pages;
+                cursor = next;
+                continue;
+            }
             // The leaf the walk reached, if it reached one: its entries from
             // the cursor are handled from this one walk, each read and
             // checked as the walk's last level checks it, until the leaf or
@@ -1013,7 +1085,8 @@ impl<const RANGE_CAPACITY: usize, const ROLE_CAPACITY: usize>
                 found = if raw == 0 {
                     None
                 } else {
-                    let (identity, _, _) = self.index_entry(head, raw, false, cursor, false)?;
+                    let (identity, _, _) =
+                        self.index_entry(head, raw, false, cursor, EntryRule::Page)?;
                     Some(identity)
                 };
             }
@@ -1141,6 +1214,17 @@ impl<const RANGE_CAPACITY: usize, const ROLE_CAPACITY: usize>
                             }
                         }
                     }
+                    Some((identity, range, place)) if range.page_count() == LARGE_PAGES => {
+                        // A large run fills its leaf (DW2 §18.1 decision 3):
+                        // freed whole, one visit. Its entries are cleared
+                        // only when the leaf is the root, which stays; a
+                        // leaf below the root is freed below, the cursor
+                        // having reached its end.
+                        visited += 1;
+                        self.free_large(memory, deepest.node, identity, depth == 0);
+                        freed += LARGE_PAGES;
+                        cursor = place + LARGE_PAGES;
+                    }
                     Some((identity, _, _)) => {
                         visited += 1;
                         #[allow(
@@ -1184,7 +1268,7 @@ impl<const RANGE_CAPACITY: usize, const ROLE_CAPACITY: usize>
                     None
                 } else {
                     let (identity, range, link) =
-                        self.index_entry(head, raw, false, cursor, eager)?;
+                        self.index_entry(head, raw, false, cursor, EntryRule::leaf(eager))?;
                     Some((identity, range, link.place))
                 };
             }
@@ -1206,7 +1290,7 @@ impl<const RANGE_CAPACITY: usize, const ROLE_CAPACITY: usize>
                     raw,
                     true,
                     node_place(parent.first_page, parent.level - 1),
-                    false,
+                    EntryRule::Page,
                 )?;
                 #[allow(
                     unsafe_code,
@@ -1267,9 +1351,9 @@ impl<const RANGE_CAPACITY: usize, const ROLE_CAPACITY: usize>
     }
 
     /// Frees every frame below the checked node at `node`, children first.
-    /// Under an eager root (`runs`) each run is freed at the first entry
-    /// naming it; the entries after it, which name it too, are passed by
-    /// (`last` is the run last freed).
+    /// Under an eager root (`runs`) each run, and under an on-demand root a
+    /// large run, is freed at the first entry naming it; the entries after
+    /// it, which name it too, are passed by (`last` is the run last freed).
     #[allow(
         clippy::too_many_arguments,
         reason = "one recursive walk carries the root, the node's place and the last run freed"
@@ -1287,7 +1371,7 @@ impl<const RANGE_CAPACITY: usize, const ROLE_CAPACITY: usize>
         let span = entry_span(level);
         for entry in 0..INDEX_FANOUT as usize {
             let raw = memory.read(node, entry);
-            if raw == 0 || (level == 0 && runs && raw == *last) {
+            if raw == 0 || (level == 0 && raw == *last) {
                 continue;
             }
             let entry_first = first_page + entry as u64 * span;
@@ -1297,7 +1381,7 @@ impl<const RANGE_CAPACITY: usize, const ROLE_CAPACITY: usize>
                 node_place(entry_first, level - 1)
             };
             let (identity, range, _) = self
-                .index_entry(head, raw, level != 0, place, level == 0 && runs)
+                .index_entry(head, raw, level != 0, place, EntryRule::freed(level, runs))
                 .expect("a checked index stays whole while it is freed");
             if level != 0 {
                 self.index_free_node(
@@ -1382,7 +1466,13 @@ impl<const RANGE_CAPACITY: usize, const ROLE_CAPACITY: usize>
                 .memory
                 .read(node, ((page / span) % INDEX_FANOUT) as usize);
             let (_, range, _) = self
-                .index_entry(index.root, raw, true, node_place(first, level - 1), false)
+                .index_entry(
+                    index.root,
+                    raw,
+                    true,
+                    node_place(first, level - 1),
+                    EntryRule::Page,
+                )
                 .expect("a node an index being built has linked is whole");
             node = range.start;
         }

@@ -866,3 +866,56 @@ fn the_free_bitmap_refuses_every_overlap_with_a_free_block() {
     assert_eq!(blocks(&allocator), [(32, 5)]);
     assert_eq!(allocator.check_buddy(), Ok(()));
 }
+
+/// An aligned take (DW2 §18.2) is refused while only order-8 blocks are
+/// free, changing nothing, and takes exactly 2^order pages aligned by
+/// absolute page number once a block of the order exists; the boot phase
+/// refuses it.
+#[test]
+fn an_aligned_take_is_refused_with_only_order_8_blocks_free() {
+    let mut boot_phase = boot(&[(2048, 2048)]);
+    assert_eq!(
+        boot_phase.allocate_aligned_run(9),
+        Err(PhysicalMemoryError::NoFramesAvailable)
+    );
+    assert!(!boot_phase.has_free_order(0));
+
+    let mut allocator = adopted(&[(2048, 2048)]);
+    let all = allocator.allocate_run(2048).unwrap();
+    assert_eq!(page_list(all), (2048, 2048));
+    for first in [2048, 2560, 3072, 3584] {
+        allocator.free_run(pages(first, 256)).unwrap();
+    }
+    let before = blocks(&allocator);
+    assert_eq!(before, [(2048, 8), (2560, 8), (3072, 8), (3584, 8)]);
+    assert!(!allocator.has_free_order(9));
+    assert!(allocator.has_free_order(8));
+    assert_eq!(
+        allocator.allocate_aligned_run(9),
+        Err(PhysicalMemoryError::NoFramesAvailable)
+    );
+    assert_eq!(
+        allocator.allocate_aligned_run(41),
+        Err(PhysicalMemoryError::NoFramesAvailable)
+    );
+    assert_eq!(blocks(&allocator), before);
+    assert_eq!(allocator.available_frames(), 1024);
+    assert_eq!(allocator.check_buddy(), Ok(()));
+
+    // Its buddy freed, one block of order 9 forms; the take is it, whole.
+    allocator.free_run(pages(2304, 256)).unwrap();
+    assert!(allocator.has_free_order(9));
+    let run = allocator.allocate_aligned_run(9).unwrap();
+    assert_eq!(page_list(run), (2048, 512));
+    assert_eq!(blocks(&allocator), [(2560, 8), (3072, 8), (3584, 8)]);
+    assert_eq!(allocator.check_buddy(), Ok(()));
+
+    // A larger block gives its first aligned pages and keeps the rest.
+    let mut wide = adopted(&[(3, 1100)]);
+    let run = wide.allocate_aligned_run(9).unwrap();
+    assert_eq!(page_list(run), (512, 512));
+    assert_eq!(run.start % (512 * PAGE), 0);
+    assert!(!wide.has_free_order(9));
+    assert_eq!(wide.available_frames(), 1100 - 512);
+    assert_eq!(wide.check_buddy(), Ok(()));
+}

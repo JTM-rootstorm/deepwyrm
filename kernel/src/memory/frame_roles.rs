@@ -29,6 +29,8 @@ mod build;
 mod chain;
 #[path = "frame_roles/index.rs"]
 mod index;
+#[path = "frame_roles/large.rs"]
+mod large;
 #[path = "frame_roles/manager.rs"]
 mod manager;
 #[path = "frame_roles/slot.rs"]
@@ -51,6 +53,7 @@ pub(crate) use index::OnDemandCommit;
 pub(crate) use index::OnDemandRangeCommit;
 pub(crate) use index::{INDEX_FANOUT, INDEX_MAX_PAGES, IndexMemory};
 use index::{INDEX_RUN_THRESHOLD, IndexEntryLink, IndexRootLink, IndexRootState, RootUse};
+pub(crate) use large::LargeCounts;
 pub(crate) use storage::MAX_GROWTH_PARTS;
 #[cfg(test)]
 #[path = "frame_roles/test_support.rs"]
@@ -346,8 +349,9 @@ enum FrameRole {
     IndexRoot(IndexRootLink),
     /// A node of an indexed backing's index below its root.
     IndexNode(IndexEntryLink),
-    /// A committed page of an on-demand backing, or a run of any length of
-    /// an eager indexed backing, whose place is its first object page.
+    /// A committed page of an on-demand backing, or its large run of 512
+    /// pages (DW2 §18.1 decision 3), or a run of any length of an eager
+    /// indexed backing, whose place is its first object page.
     ObjectPage(IndexEntryLink),
 }
 
@@ -953,6 +957,8 @@ pub(crate) struct FrameRoleManager<const RANGE_CAPACITY: usize, const ROLE_CAPAC
     version: u64,
     /// Access to on-demand index pages (DW2 M6 §8.3); none until set.
     index_memory: Option<&'static dyn IndexMemory>,
+    /// What decommits did to large runs (DW2 §18.1 decision 5).
+    large: LargeCounts,
 }
 
 /// Where each part of the grown role table lies in its range, in bytes.

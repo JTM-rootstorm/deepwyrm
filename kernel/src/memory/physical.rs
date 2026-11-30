@@ -449,6 +449,44 @@ impl<const RANGE_CAPACITY: usize> PhysicalFrameAllocator<RANGE_CAPACITY> {
         Ok(PageRange { start, end })
     }
 
+    /// Buddy phase only (DW2 §18.2): a run of exactly 2^`order` pages whose
+    /// first page number is a multiple of 2^`order`, the first pages of a
+    /// free block of at least that order. `NoFramesAvailable` when none is
+    /// free, and always before the buddy allocator has taken over. Unlike
+    /// the role manager's `take_run`, it never takes less than asked.
+    #[allow(
+        unsafe_code,
+        reason = "the buddy's paths need the initial ranges it was seeded with, which only the constructors write"
+    )]
+    #[allow(
+        dead_code,
+        reason = "DW2 M10 step 1: used from step 3, through the large serve's commit"
+    )]
+    pub(super) fn allocate_aligned_run(
+        &mut self,
+        order: u32,
+    ) -> Result<PageRange, PhysicalMemoryError> {
+        let Some(buddy) = self.buddy.as_mut() else {
+            return Err(PhysicalMemoryError::NoFramesAvailable);
+        };
+        // SAFETY: `initial` and `initial_len` are written only in the
+        // constructors, before a buddy can exist, so this is the slice the
+        // buddy was seeded with.
+        unsafe { buddy.allocate_aligned(&self.initial[..self.initial_len], order) }
+    }
+
+    /// Whether [`Self::allocate_aligned_run`] of `order` would succeed now:
+    /// always `false` before the buddy allocator has taken over.
+    #[allow(
+        dead_code,
+        reason = "DW2 M10 step 1: used from step 3, through the large serve's admission"
+    )]
+    pub(super) fn has_free_order(&self, order: u32) -> bool {
+        self.buddy
+            .as_ref()
+            .is_some_and(|buddy| buddy.has_free_order(order))
+    }
+
     /// Allocates a contiguous run whose exclusive end is no greater than
     /// `exclusive_ceiling`: the lowest at boot; after growth the head of the
     /// first non-empty sufficient order that qualifies, else the lowest
