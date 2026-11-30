@@ -59,7 +59,7 @@ where
         physical_start: u64,
     ) -> Result<(), OwnedPageTableJournalError<T::Error>> {
         let mut cursor = BackingCursor::for_backing(self.leaf_cursor, backing);
-        self.check_large_run(backing, &mut cursor, object_offset, physical_start, false)?;
+        self.check_large_run(backing, &mut cursor, object_offset, physical_start)?;
         self.leaf_cursor = Some(cursor);
         self.leaf_authorization = Some(LeafAuthorization {
             cursor,
@@ -71,7 +71,7 @@ where
     }
 
     /// I1's object half: the page of `backing` at `object_offset` resolves,
-    /// with `writable` checked as a 4 KiB leaf's is, to `physical_start`,
+    /// as a 4 KiB leaf's does, to `physical_start`,
     /// and it is the first page of a large run of `backing` that starts at
     /// `physical_start`: one `ObjectPage` slot of 512 pages, at an object
     /// page that is a multiple of 512, physically 2 MiB-aligned, named by
@@ -82,9 +82,8 @@ where
         cursor: &mut BackingCursor,
         object_offset: u64,
         physical_start: u64,
-        writable: bool,
     ) -> Result<(), OwnedPageTableJournalError<T::Error>> {
-        self.check_leaf(cursor, object_offset, physical_start, writable)?;
+        self.check_leaf(cursor, object_offset, physical_start)?;
         let first = object_offset / BASE_PAGE_SIZE;
         match self.roles.large_run_at(backing, first) {
             Ok(Some((start, place))) if start == physical_start && place == first => Ok(()),
@@ -419,7 +418,12 @@ pub(super) fn touched_large_leaf<'p, E, const RANGE_CAPACITY: usize, const ROLE_
     if entry & !ignored != leaf_entry_large(frame, mapping_permissions(mapping)) {
         return Err(mismatch());
     }
-    Ok(TouchedLeaf::Large { frame, entry })
+    Ok(TouchedLeaf::Large {
+        #[cfg(test)]
+        frame,
+        #[cfg(test)]
+        entry,
+    })
 }
 
 /// Counts `cleared` large leaves a published journal cleared, for the

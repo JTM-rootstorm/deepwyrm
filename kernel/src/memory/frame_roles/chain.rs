@@ -370,13 +370,7 @@ impl<const RANGE_CAPACITY: usize, const ROLE_CAPACITY: usize>
         backing: BackingIdentity,
         offset: u64,
         byte_len: u64,
-        writable: bool,
     ) -> Result<ObjectSegments<'_, RANGE_CAPACITY, ROLE_CAPACITY>, FrameRoleError> {
-        // No backing is read-only since the immutable boot-module backing
-        // went (DW2 §17 decision 4). The parameter leaves this function and
-        // its callers once the m10-large lane, which edits those callers, is
-        // merged.
-        let _ = writable;
         let pages = |bytes: u64| {
             bytes
                 .is_multiple_of(BASE_PAGE_SIZE)
@@ -407,9 +401,8 @@ impl<const RANGE_CAPACITY: usize, const ROLE_CAPACITY: usize>
         &self,
         backing: BackingIdentity,
         offset: u64,
-        writable: bool,
     ) -> Result<ObjectSegment, FrameRoleError> {
-        self.resolve_at(&mut BackingCursor::new(backing), offset, writable)
+        self.resolve_at(&mut BackingCursor::new(backing), offset)
     }
 
     /// The run and physical address of the page at `offset` of the backing
@@ -423,13 +416,7 @@ impl<const RANGE_CAPACITY: usize, const ROLE_CAPACITY: usize>
         &self,
         cursor: &mut BackingCursor,
         offset: u64,
-        writable: bool,
     ) -> Result<ObjectSegment, FrameRoleError> {
-        // No backing is read-only since the immutable boot-module backing
-        // went (DW2 §17 decision 4). The parameter leaves this function and
-        // its callers once the m10-large lane, which edits those callers, is
-        // merged.
-        let _ = writable;
         if !offset.is_multiple_of(BASE_PAGE_SIZE) {
             return Err(FrameRoleError::WrongRole);
         }

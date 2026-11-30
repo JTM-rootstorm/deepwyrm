@@ -345,20 +345,6 @@ impl IdleWakeSet {
         self.take_notification(cpu)
     }
 
-    fn complete_stop_at_safe_point<T: RemoteStopSafePoint>(
-        &self,
-        cpu: CpuIndex,
-        request: StopRequest,
-        target: &mut T,
-    ) -> Result<(), RemoteStopError> {
-        if self.ensure_healthy().is_err()
-            || self.cpus[cpu.index()].state.load(Ordering::Acquire) == CPU_UNAVAILABLE
-        {
-            return Err(RemoteStopError::StaleRequest);
-        }
-        self.mailboxes[cpu.index()].complete_stop_at_safe_point(request, target)
-    }
-
     fn prepare_stop_at_safe_point<T: RemoteStopSafePoint>(
         &self,
         cpu: CpuIndex,
@@ -642,20 +628,6 @@ pub(crate) fn current_stop_requested() -> bool {
 #[cfg(all(target_os = "none", target_arch = "x86_64"))]
 pub(crate) fn remote_stop_mailbox_is_idle(cpu: CpuIndex) -> bool {
     LIVE_IDLE_WAKE.mailboxes[cpu.index()].stop_is_idle()
-}
-
-/// Completes an exact Stop/HoldSafe only from the current CPU's reaper/safe
-/// point.  The mailbox remains stationary; the carrier supplies the unique
-/// mutable transition authority after the hard IRQ has returned.
-#[cfg(all(target_os = "none", target_arch = "x86_64"))]
-pub(crate) fn complete_current_rendezvous_stop<T: RemoteStopSafePoint>(
-    request: StopRequest,
-    target: &mut T,
-) -> Result<(), RemoteStopError> {
-    let cpu = current_cpu().map_err(|_| RemoteStopError::WrongIdentity)?;
-    LIVE_IDLE_WAKE
-        .complete_stop_at_safe_point(cpu, request, target)
-        .map_err(|_| RemoteStopError::StaleRequest)
 }
 
 #[cfg(all(target_os = "none", target_arch = "x86_64"))]

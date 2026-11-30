@@ -14,6 +14,13 @@
 
 use crate::memory::physical::{BASE_PAGE_SIZE, PhysicalAddressLimit};
 
+#[cfg_attr(
+    not(deepwyrm_production_product),
+    allow(
+        dead_code,
+        reason = "the host library build has no caller: the kernel target's AP startup (smp.rs) and activation use it"
+    )
+)]
 pub(crate) const AP_TRAMPOLINE_LIMIT: u64 = 0x10_0000;
 
 pub(crate) mod direct_map;
@@ -21,30 +28,34 @@ mod journal;
 pub(crate) mod table_map;
 pub(crate) mod transition;
 
+#[cfg_attr(
+    not(deepwyrm_production_product),
+    allow(
+        unused_imports,
+        reason = "the host library build has no user of this path: the kernel target's carrier and devices use it"
+    )
+)]
+pub(crate) use transition::ActiveDeepPaging;
 #[cfg(any(test, all(target_os = "none", target_arch = "x86_64")))]
 pub(crate) use transition::ActiveRootSelection;
+#[allow(
+    unused_imports,
+    reason = "no build uses this path; kept because the compile-fail fixtures inactive_root_authority_send.rs, inactive_root_authority_sync.rs and private_inactive_root_authority_bind.rs (physical_ownership_ui) name mm::InactiveRootAuthority"
+)]
+pub(crate) use transition::InactiveRootAuthority;
 #[cfg(all(target_os = "none", target_arch = "x86_64"))]
 pub(crate) use transition::LiveActivePagingTarget;
 #[cfg(all(target_os = "none", target_arch = "x86_64"))]
-#[allow(
-    unused_imports,
-    reason = "the C2 one-shot activation facade is wired by later bootstrap sequencing"
-)]
 pub(crate) use transition::activate_bootstrap_deep_paging;
-#[allow(
-    unused_imports,
-    reason = "the C2 activation typestate precedes its target-only CR3 backend"
-)]
-pub(crate) use transition::{
-    ActivationCpuState, ActivationPrepareError, ActiveDeepPaging, Cr3ActivationTarget,
-    InactiveRootAuthority, PreparedActivation,
-};
 
 #[cfg(test)]
 pub(crate) use journal::OwnedPageTableJournalError;
-#[allow(
-    unused_imports,
-    reason = "DW0-C exposes the sealed publisher before the live temporary mapper is wired"
+#[cfg_attr(
+    not(deepwyrm_production_product),
+    allow(
+        unused_imports,
+        reason = "the host library build has no user of these paths: the kernel target's paging state and map syscall use them"
+    )
 )]
 pub(crate) use journal::{
     AtomicPageTableTarget, JournalStorage, X86AddressSpacePublishError, X86AddressSpacePublisher,
@@ -56,14 +67,14 @@ pub(crate) use journal::{
 };
 #[allow(
     unused_imports,
-    reason = "the one-shot C1 claim is wired by the later bootstrap integration"
+    reason = "no build uses this path; kept because seven transition_* compile-fail fixtures (physical_ownership_ui) name mm::LiveTransitionMapper"
 )]
-pub(crate) use transition::claim_live_transition_mapper;
+pub(crate) use transition::LiveTransitionMapper;
 #[allow(
     unused_imports,
-    reason = "the C1 linear facade and terminal handoff precede their C2 consumer"
+    reason = "no build uses this path; kept because the compile-fail fixture safe_claim_live_transition_mapper.rs (physical_ownership_ui) names mm::claim_live_transition_mapper"
 )]
-pub(crate) use transition::{LiveTransitionMapper, TransitionActivationHandoff};
+pub(crate) use transition::claim_live_transition_mapper;
 
 const PAGE_SIZE: u64 = BASE_PAGE_SIZE;
 const MAX_MUTATIONS: usize = 4;
@@ -175,9 +186,12 @@ pub struct PagingCapabilities {
 }
 
 impl PagingCapabilities {
-    #[allow(
-        dead_code,
-        reason = "used by the target-only bootstrap observer and host policy tests"
+    #[cfg_attr(
+        not(deepwyrm_production_product),
+        allow(
+            dead_code,
+            reason = "the host library build has no caller: the kernel target's transition attestation validates the CPU's paging state"
+        )
     )]
     fn validate(
         max_physical_address_bits: u8,
@@ -202,64 +216,6 @@ impl PagingCapabilities {
     pub const fn physical_limit(self) -> PhysicalAddressLimit {
         self.physical_limit
     }
-}
-
-/// Observes the locked bootstrap CPU state and produces the only production
-/// paging-capability token.
-///
-/// # Safety
-///
-/// The caller must be the BSP on the non-reentrant early entry path, before
-/// any AP is started, with CPL0 and maskable interrupts already disabled. No
-/// caller may cache the returned fact across a CPU-mode transition.
-#[cfg(all(target_os = "none", target_arch = "x86_64"))]
-#[allow(
-    unsafe_code,
-    reason = "audited CPUID/control-register observation at the early x86 paging boundary"
-)]
-#[allow(
-    dead_code,
-    reason = "consumed by the pending owned-CR3 transaction backend in DW0-C"
-)]
-pub(crate) unsafe fn observe_bootstrap_paging_capabilities()
--> Result<PagingCapabilities, AddressError> {
-    use core::arch::asm;
-    use core::arch::x86_64::__cpuid;
-
-    let highest_extended = __cpuid(0x8000_0000).eax;
-    if highest_extended < 0x8000_0008 {
-        return Err(AddressError::InvalidPhysicalWidth(0));
-    }
-    let max_physical_address_bits = (__cpuid(0x8000_0008).eax & 0xff) as u8;
-    let cr0: u64;
-    let cr4: u64;
-    let rflags: u64;
-    let efer_low: u32;
-    let efer_high: u32;
-    // SAFETY: privileged register reads are confined to the documented CPL0
-    // bootstrap boundary and do not mutate architectural state.
-    unsafe {
-        asm!("mov {}, cr0", out(reg) cr0, options(nomem, nostack, preserves_flags));
-        asm!("mov {}, cr4", out(reg) cr4, options(nomem, nostack, preserves_flags));
-        asm!("pushfq", "pop {}", out(reg) rflags, options(nomem, preserves_flags));
-        asm!(
-            "rdmsr",
-            in("ecx") 0xc000_0080_u32,
-            out("eax") efer_low,
-            out("edx") efer_high,
-            options(nomem, nostack, preserves_flags),
-        );
-    }
-    let efer = u64::from(efer_low) | (u64::from(efer_high) << 32);
-    if rflags & (1 << 9) != 0 {
-        return Err(AddressError::InterruptsMustBeDisabled);
-    }
-    PagingCapabilities::validate(
-        max_physical_address_bits,
-        cr4 & (1 << 12) == 0,
-        efer & (1 << 11) != 0,
-        cr0 & (1 << 16) != 0,
-    )
 }
 
 /// Requested effective permissions. x86_64 supports only R, RW, and RX here.
@@ -526,9 +482,12 @@ impl PageTableRoot {
         unsafe_code,
         reason = "audited ownership transfer for an architecture page-table root"
     )]
-    #[allow(
-        dead_code,
-        reason = "DW0-C target transaction backend will become the sole root constructor"
+    #[cfg_attr(
+        not(deepwyrm_production_product),
+        allow(
+            dead_code,
+            reason = "the host library build has no caller: the kernel target's activation builds the roots"
+        )
     )]
     pub(crate) unsafe fn from_owned_root(
         physical_start: u64,
@@ -698,9 +657,12 @@ impl PageTableRoot {
     /// general supervisor mapping: the virtual page must equal the expected
     /// frame, every ancestor must remain supervisor-only, and the leaf may
     /// carry only hardware A/D drift in addition to `PRESENT`.
-    #[allow(
-        dead_code,
-        reason = "the AP trampoline retirement path is target-integrated and host-model tested"
+    #[cfg_attr(
+        not(deepwyrm_production_product),
+        allow(
+            dead_code,
+            reason = "the host library build has no caller: the kernel target's AP startup retires the trampoline page"
+        )
     )]
     pub(crate) fn retire_architecture_bootstrap_identity_page<A: PageTableTransaction>(
         &self,
@@ -1173,10 +1135,6 @@ impl PageTableRoot {
     /// How many tables `map_large_page` at `page` would build: the PDPT
     /// and PD levels below the first empty entry on its path, 0 to 2 (DW2
     /// §18.2).
-    #[allow(
-        dead_code,
-        reason = "DW2 M10 step 2: used from step 3, by the large serve's admission"
-    )]
     pub fn missing_tables_large<A: PageTableTransaction>(
         &self,
         access: &mut A,

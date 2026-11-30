@@ -74,7 +74,7 @@ fn manager(page_count: u64) -> (Manager, &'static Model) {
 
 fn page(roles: &Manager, grant: &ObjectBackingGrant, index: u64) -> Result<u64, FrameRoleError> {
     roles
-        .resolve_object_page(grant.identity(), index * PAGE, true)
+        .resolve_object_page(grant.identity(), index * PAGE)
         .map(|segment| segment.physical_start)
 }
 
@@ -169,12 +169,12 @@ fn a_commit_takes_the_nodes_its_path_lacks_and_costs_what_it_said() {
     let mut cursor = BackingCursor::new(backing);
     assert_eq!(
         roles
-            .resolve_at(&mut cursor, 601 * PAGE, true)
+            .resolve_at(&mut cursor, 601 * PAGE)
             .map(|s| s.byte_len),
         Ok(PAGE)
     );
     assert_eq!(
-        roles.resolve_at(&mut cursor, 5 * PAGE, false),
+        roles.resolve_at(&mut cursor, 5 * PAGE),
         Err(FrameRoleError::Absent)
     );
 }
@@ -608,7 +608,7 @@ fn the_index_readers_keep_their_errors() {
     }
     // An on-demand root is not a chain.
     assert_eq!(
-        roles.object_segments(backing, 0, PAGE, false).err(),
+        roles.object_segments(backing, 0, PAGE).err(),
         Some(FrameRoleError::WrongRole)
     );
     assert_eq!(

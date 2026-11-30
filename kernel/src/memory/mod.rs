@@ -11,15 +11,7 @@ mod vm;
 pub(crate) use ownership::frame_roles;
 pub use ownership::{boot_map, physical};
 
-#[allow(
-    unused_imports,
-    reason = "the private VM facade precedes its architecture and handle consumers"
-)]
 pub(crate) use vm::address_region;
-#[allow(
-    unused_imports,
-    reason = "the private VM facade precedes its architecture and handle consumers"
-)]
 pub(crate) use vm::object;
 pub(crate) mod user_range;
 pub(crate) mod usercopy;

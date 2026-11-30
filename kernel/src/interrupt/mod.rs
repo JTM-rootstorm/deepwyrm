@@ -18,9 +18,12 @@ pub const LOCAL_APIC_TIMER_VECTOR: u8 = 0xe0;
 ///
 /// This is a fixed milestone assignment, not a general external-vector
 /// allocator. IDT presence remains product-gated by the E2B build hook.
-#[allow(
-    dead_code,
-    reason = "the fixed vector is consumed only by the selected DW1-E IDT product"
+#[cfg_attr(
+    not(deepwyrm_production_product),
+    allow(
+        dead_code,
+        reason = "the apic_model integration test includes this file without the q35 IDT that uses it"
+    )
 )]
 pub const Q35_COM2_EXTERNAL_VECTOR: u8 = 0x30;
 pub const SMP_RENDEZVOUS_VECTOR: u8 = 0xe1;

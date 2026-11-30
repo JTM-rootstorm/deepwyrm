@@ -2893,10 +2893,6 @@ pub(crate) fn enter_bound_idle_scheduler(_release: super::CarrierRelease<'_>) ->
     unsafe { (binding.idle_scheduler_handler)(binding.context) }
 }
 
-#[allow(
-    dead_code,
-    reason = "multi-thread F7/F12 runtimes use the first-run continuation; the single-thread G3 runtime does not"
-)]
 pub(crate) fn first_run_thread_entry_rip() -> u64 {
     dw_x86_64_first_run_thread_entry as *const () as usize as u64
 }
@@ -2907,7 +2903,6 @@ pub(crate) fn first_run_thread_entry_rip() -> u64 {
 /// would lose that edge and the check fails closed.
 #[inline(never)]
 #[allow(
-    dead_code,
     unsafe_code,
     reason = "the private divergent entry retains the CPU-local pinned carrier owner for every dispatch through that slot's context/function pair"
 )]
@@ -2921,7 +2916,6 @@ unsafe fn dispatch_bound_runtime(frame: &mut RawSyscallFrame) {
 }
 
 #[allow(
-    dead_code,
     unsafe_code,
     reason = "F7 first-run entry checks the IF-clear BSP entry-state stack identity established by the context-switch boundary"
 )]
@@ -2946,7 +2940,6 @@ pub(crate) fn current_bound_kernel_stack(stack: KernelStackBounds) -> super::Bou
 }
 
 #[allow(
-    dead_code,
     unsafe_code,
     reason = "F7 fresh-Thread launch reuses the already-installed exception/syscall runtimes and the stack binding established by the kernel context switch"
 )]

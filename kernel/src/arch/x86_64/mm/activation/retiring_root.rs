@@ -32,6 +32,7 @@ pub(crate) const TEARDOWN_STEP_ENTRIES: u32 = 512;
 
 /// The most entries a step reads before its first free: every PML4 user
 /// entry, then a whole PDPT and a whole PD (the progress rule).
+#[cfg(test)]
 pub(crate) const TEARDOWN_FIRST_FREE_ENTRIES: u32 = 256 + 512 + 512;
 
 /// What one table step of a retiring root did.
@@ -49,11 +50,13 @@ impl TableTeardownStep {
     }
 
     /// Table entries read.
+    #[cfg(test)]
     pub(crate) const fn read(self) -> u32 {
         self.read
     }
 
     /// Whether committed tables remain below the root.
+    #[cfg(test)]
     pub(crate) const fn remaining(self) -> bool {
         self.remaining
     }

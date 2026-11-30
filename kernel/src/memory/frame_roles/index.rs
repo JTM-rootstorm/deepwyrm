@@ -167,17 +167,18 @@ pub(super) enum RootUse {
     Live,
     /// On-demand and zeroed eager roots, being freed or not: release steps.
     Release,
-    /// Every root: the invariant check.
-    #[allow(
-        dead_code,
-        reason = "only the invariant check and host tests name it; making it cfg(test) means splitting the or-pattern in RootUse::accepts, left until the m10-large lane's index.rs changes are merged (DW2 §17, package D)"
-    )]
+    /// Every root: the invariant check and host tests.
+    #[cfg(test)]
     Any,
 }
 
 impl RootUse {
     #[inline]
     const fn accepts(self, state: IndexRootState) -> bool {
+        #[cfg(test)]
+        if matches!(self, Self::Any) {
+            return true;
+        }
         matches!(
             (self, state),
             (
@@ -195,7 +196,6 @@ impl RootUse {
                     Self::Building | Self::Unfinished,
                     IndexRootState::EagerBuilding
                 )
-                | (Self::Any, _)
         )
     }
 }
@@ -332,19 +332,16 @@ impl<const RANGE_CAPACITY: usize, const ROLE_CAPACITY: usize>
     }
 
     /// Checks that `[offset, offset + byte_len)` lies in `backing`, page
-    /// aligned and nonempty, and that a writable use is allowed, without
-    /// requiring an on-demand backing's pages to have frames (DW2 M6 §8.6).
+    /// aligned and nonempty, without requiring an on-demand backing's pages
+    /// to have frames (DW2 M6 §8.6).
     pub(crate) fn validate_object_range(
         &self,
         backing: BackingIdentity,
         offset: u64,
         byte_len: u64,
-        writable: bool,
     ) -> Result<(), FrameRoleError> {
         let Ok((_, root)) = self.index_root(backing.0, RootUse::Live) else {
-            return self
-                .object_segments(backing, offset, byte_len, writable)
-                .map(|_| ());
+            return self.object_segments(backing, offset, byte_len).map(|_| ());
         };
         let pages = |bytes: u64| {
             bytes

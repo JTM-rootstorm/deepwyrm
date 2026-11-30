@@ -137,9 +137,12 @@ impl<
 where
     T: AtomicPageTableTarget,
 {
-    #[allow(
-        dead_code,
-        reason = "the live AddressRegion owner constructs this bridge after the temporary mapper lands"
+    #[cfg_attr(
+        not(deepwyrm_production_product),
+        allow(
+            dead_code,
+            reason = "the host library build has no caller: the kernel target's AddressRegion owner builds the publisher"
+        )
     )]
     #[allow(
         clippy::too_many_arguments,
@@ -957,7 +960,6 @@ pub(super) fn validate_mapping_batch<E, const RANGE_CAPACITY: usize, const ROLE_
                 backing.backing_identity(),
                 backing.object_offset(),
                 backing.byte_len(),
-                mapping.protection().writable(),
             )
             .map_err(X86AddressSpacePublishError::FrameRole)?;
         let end = mapping.virtual_start() + mapping.byte_len();
@@ -1254,12 +1256,11 @@ pub(super) fn page_descriptor<E, const RANGE_CAPACITY: usize, const ROLE_CAPACIT
         .and_then(|offset| offset.checked_add(backing.object_offset()))
         .ok_or(X86AddressSpacePublishError::InvalidMapping)?;
     let mut cursor = BackingCursor::for_backing(*run, backing.backing_identity());
-    let physical_start =
-        match roles.resolve_at(&mut cursor, object_offset, mapping.protection().writable()) {
-            Ok(segment) => Some(segment.physical_start),
-            Err(FrameRoleError::Absent) => None,
-            Err(error) => return Err(X86AddressSpacePublishError::FrameRole(error)),
-        };
+    let physical_start = match roles.resolve_at(&mut cursor, object_offset) {
+        Ok(segment) => Some(segment.physical_start),
+        Err(FrameRoleError::Absent) => None,
+        Err(error) => return Err(X86AddressSpacePublishError::FrameRole(error)),
+    };
     *run = Some(cursor);
     Ok(PageDescriptor {
         backing: backing.backing_identity(),

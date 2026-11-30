@@ -38,9 +38,9 @@ fn matches_fresh<const R: usize, const S: usize>(
     for order in orders(pages) {
         let mut cursor = BackingCursor::new(backing);
         for page in order {
-            let fresh = roles.resolve_object_page(backing, page * PAGE, false);
+            let fresh = roles.resolve_object_page(backing, page * PAGE);
             assert_eq!(
-                roles.resolve_at(&mut cursor, page * PAGE, false),
+                roles.resolve_at(&mut cursor, page * PAGE),
                 fresh,
                 "page {page}"
             );
@@ -156,7 +156,7 @@ fn a_decommitted_page_is_absent_a_recommitted_one_is_the_new_frame_and_a_reused_
     let first = roles.commit_on_demand_page(backing, 5).unwrap();
     roles.commit_on_demand_page(backing, 6).unwrap();
     let mut cursor = BackingCursor::new(backing);
-    let resolved = roles.resolve_at(&mut cursor, 5 * PAGE, false).unwrap();
+    let resolved = roles.resolve_at(&mut cursor, 5 * PAGE).unwrap();
     assert_eq!(resolved.physical_start, first.physical_start);
 
     // Decommitted after the cursor resolved it.
@@ -166,7 +166,7 @@ fn a_decommitted_page_is_absent_a_recommitted_one_is_the_new_frame_and_a_reused_
     );
     let mut stale = cursor;
     assert_eq!(
-        roles.resolve_at(&mut stale, 5 * PAGE, false),
+        roles.resolve_at(&mut stale, 5 * PAGE),
         Err(FrameRoleError::Absent)
     );
     assert_eq!(roles.check_invariants(), Ok(()));
@@ -174,37 +174,31 @@ fn a_decommitted_page_is_absent_a_recommitted_one_is_the_new_frame_and_a_reused_
     // Committed again: the new frame, from the cursor as it was.
     let again = roles.commit_on_demand_page(backing, 5).unwrap();
     let mut stale = cursor;
-    let segment = roles.resolve_at(&mut stale, 5 * PAGE, false).unwrap();
+    let segment = roles.resolve_at(&mut stale, 5 * PAGE).unwrap();
     assert_eq!(segment.physical_start, again.physical_start);
-    assert_eq!(
-        Ok(segment),
-        roles.resolve_object_page(backing, 5 * PAGE, false)
-    );
+    assert_eq!(Ok(segment), roles.resolve_object_page(backing, 5 * PAGE));
     assert_eq!(roles.check_invariants(), Ok(()));
 
     // Decommitted again, and its slot taken by another backing's page.
     let other = roles.allocate_on_demand_backing(1).unwrap();
     let mut cursor = BackingCursor::new(backing);
-    let held = roles.resolve_at(&mut cursor, 5 * PAGE, false).unwrap();
+    let held = roles.resolve_at(&mut cursor, 5 * PAGE).unwrap();
     roles.decommit_on_demand_range(backing, 5, 6, 8).unwrap();
     let taken = roles.commit_on_demand_page(other.identity(), 0).unwrap();
-    let reused = roles
-        .resolve_object_page(other.identity(), 0, false)
-        .unwrap()
-        .run;
+    let reused = roles.resolve_object_page(other.identity(), 0).unwrap().run;
     assert_eq!(
         reused.raw as u32, held.run.raw as u32,
         "the other backing's page took the slot"
     );
     assert_ne!(reused, held.run);
     assert_eq!(
-        roles.resolve_at(&mut cursor, 5 * PAGE, false),
+        roles.resolve_at(&mut cursor, 5 * PAGE),
         Err(FrameRoleError::Absent)
     );
     assert_eq!(cursor.run, backing.0, "the cursor holds no run");
     let mut stale = BackingCursor::with_place(backing, reused, 5, cursor.leaf, 0);
     assert_eq!(
-        roles.resolve_at(&mut stale, 5 * PAGE, false),
+        roles.resolve_at(&mut stale, 5 * PAGE),
         Err(FrameRoleError::Absent),
         "the page {:#x} is not returned",
         taken.physical_start
@@ -241,7 +235,7 @@ fn a_cursor_naming_another_backing_s_leaf_and_run_resolves_its_own_backing() {
         (600, 1, 512),
         (601, 1, 512),
     ] {
-        let fresh = roles.resolve_object_page(one.identity(), page * PAGE, false);
+        let fresh = roles.resolve_object_page(one.identity(), page * PAGE);
         let mut cursor = BackingCursor::with_place(
             one.identity(),
             foreign_run,
@@ -250,7 +244,7 @@ fn a_cursor_naming_another_backing_s_leaf_and_run_resolves_its_own_backing() {
             leaf_first,
         );
         assert_eq!(
-            roles.resolve_at(&mut cursor, page * PAGE, false),
+            roles.resolve_at(&mut cursor, page * PAGE),
             fresh,
             "page {page}"
         );
@@ -270,14 +264,14 @@ fn a_place_in_an_eager_root_being_freed_built_or_not_yet_zeroed_is_refused() {
     let (grant, _held) = crossing(&mut roles);
     let backing = grant.identity();
     let mut cursor = BackingCursor::new(backing);
-    roles.resolve_at(&mut cursor, 900 * PAGE, false).unwrap();
+    roles.resolve_at(&mut cursor, 900 * PAGE).unwrap();
     assert_eq!(cursor.run, entry_identity(&roles, backing, 325));
     assert_eq!(cursor.leaf, root_entry(&roles, model, backing, 1));
     roles.release_index_step(backing, 0, 1).unwrap();
     for page in [900, 901, 600] {
         let mut kept = cursor;
         assert_eq!(
-            roles.resolve_at(&mut kept, page * PAGE, false),
+            roles.resolve_at(&mut kept, page * PAGE),
             Err(FrameRoleError::WrongRole),
             "page {page}"
         );
@@ -302,15 +296,15 @@ fn a_place_in_an_eager_root_being_freed_built_or_not_yet_zeroed_is_refused() {
         )
     };
     assert_eq!(
-        roles.resolve_at(&mut place(&roles), 900 * PAGE, false),
+        roles.resolve_at(&mut place(&roles), 900 * PAGE),
         Err(FrameRoleError::WrongRole)
     );
     assert!(roles.zero_backing_pages(&allocation, 0, 1026, &mut |_| true));
     let grant = zeroed(&mut roles, allocation);
     let mut cursor = place(&roles);
     assert_eq!(
-        roles.resolve_at(&mut cursor, 900 * PAGE, false),
-        roles.resolve_object_page(root, 900 * PAGE, false)
+        roles.resolve_at(&mut cursor, 900 * PAGE),
+        roles.resolve_object_page(root, 900 * PAGE)
     );
     assert_ne!(cursor.run, root.0);
     roles.cancel_object_backing(grant).unwrap();
@@ -338,7 +332,7 @@ fn a_place_in_an_eager_root_being_built_is_refused() {
     );
     assert_ne!(cursor.leaf.raw, 0);
     assert_eq!(
-        roles.resolve_at(&mut cursor, 0, false),
+        roles.resolve_at(&mut cursor, 0),
         Err(FrameRoleError::WrongRole)
     );
     assert_eq!(roles.check_invariants(), Ok(()));
@@ -358,12 +352,12 @@ fn the_pages_of_an_eager_run_after_its_first_read_no_node_and_a_leaf_s_pages_one
     let backing = grant.identity();
     let mut cursor = BackingCursor::new(backing);
     let reads = model.reads();
-    roles.resolve_at(&mut cursor, 325 * PAGE, false).unwrap();
+    roles.resolve_at(&mut cursor, 325 * PAGE).unwrap();
     assert_eq!(model.reads() - reads, 2, "the walk");
     for page in 326..1025 {
-        let fresh = roles.resolve_object_page(backing, page * PAGE, false);
+        let fresh = roles.resolve_object_page(backing, page * PAGE);
         let reads = model.reads();
-        assert_eq!(roles.resolve_at(&mut cursor, page * PAGE, false), fresh);
+        assert_eq!(roles.resolve_at(&mut cursor, page * PAGE), fresh);
         assert_eq!(model.reads() - reads, 0, "page {page}");
     }
     roles.cancel_object_backing(grant).unwrap();
@@ -376,12 +370,12 @@ fn the_pages_of_an_eager_run_after_its_first_read_no_node_and_a_leaf_s_pages_one
     }
     let mut cursor = BackingCursor::new(backing);
     let reads = model.reads();
-    roles.resolve_at(&mut cursor, 512 * PAGE, false).unwrap();
+    roles.resolve_at(&mut cursor, 512 * PAGE).unwrap();
     assert_eq!(model.reads() - reads, 2, "the walk");
     for page in 513..1024 {
-        let fresh = roles.resolve_object_page(backing, page * PAGE, false);
+        let fresh = roles.resolve_object_page(backing, page * PAGE);
         let reads = model.reads();
-        assert_eq!(roles.resolve_at(&mut cursor, page * PAGE, false), fresh);
+        assert_eq!(roles.resolve_at(&mut cursor, page * PAGE), fresh);
         assert_eq!(model.reads() - reads, 1, "page {page}");
     }
     assert_eq!(roles.check_invariants(), Ok(()));

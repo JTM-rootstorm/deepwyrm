@@ -118,7 +118,9 @@ pub(crate) struct AuthorityPrimordialMonitor {
     pub(crate) process_key: ProcessKey,
     pub(crate) thread_key: ThreadKey,
     pub(crate) root_key: AddressRegionObjectKey,
+    #[cfg(test)]
     pub(crate) segment_ranges: [Option<(u64, u64)>; 8],
+    #[cfg(test)]
     pub(crate) stack_range: (u64, u64),
 }
 
@@ -440,7 +442,9 @@ where
                 .thread_key
                 .expect("Thread identity retained after commit"),
             root_key: self.root_key.expect("root identity retained after commit"),
+            #[cfg(test)]
             segment_ranges: self.segment_ranges,
+            #[cfg(test)]
             stack_range: self.stack_range.expect("stack range retained after commit"),
         }
     }

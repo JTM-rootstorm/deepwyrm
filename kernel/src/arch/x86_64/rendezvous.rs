@@ -195,6 +195,7 @@ pub(crate) struct StopRequest {
 }
 
 impl StopRequest {
+    #[cfg(test)]
     pub(crate) const fn mailbox_generation(self) -> u64 {
         self.mailbox_generation
     }
@@ -291,9 +292,6 @@ pub(crate) trait RemoteStopSafePoint {
         precommit: ExactSafePrecommit,
     ) -> Result<ExactSafeWitness, RemoteStopError>;
 
-    /// Leaves the exact active root after its required local serialization.
-    fn release_root_residency(&mut self);
-
     /// Removes the exact Running claim from the target CPU's scheduler slot.
     /// This follows the Process-to-kernel-root switch, so no scheduler-visible
     /// stopped execution retains user-root residency.
@@ -359,10 +357,6 @@ impl RemoteStopReclaimPermit {
 
     pub(crate) const fn thread(&self) -> ThreadKey {
         self.identity.thread()
-    }
-
-    pub(crate) const fn target_cpu(&self) -> usize {
-        self.identity.target_cpu()
     }
 
     #[cfg(test)]
@@ -450,6 +444,7 @@ impl RendezvousMailbox {
         }
     }
 
+    #[cfg(test)]
     pub(crate) const fn new(target_cpu: usize) -> Option<Self> {
         let target_cpu = match CpuIndex::new(target_cpu) {
             Some(cpu) => cpu,
@@ -614,26 +609,16 @@ impl RendezvousMailbox {
             .expect("published rendezvous state has a request")
     }
 
-    /// Commits a remote stop on the target CPU's safe/reaper context.
+    /// Precommits a remote stop on the target CPU's safe/reaper context.
     ///
     /// No interrupt handler may call this. The exact identity, safe stack,
     /// disabled user access, and prevented return are precommitted before the
-    /// irreversible order `switch to kernel root and leave Process residency -> remove Running ->
-    /// acknowledge`. The final acknowledgement is the
+    /// irreversible order `switch to kernel root and leave Process residency
+    /// (the caller, between the two calls) -> remove Running -> acknowledge`
+    /// (`commit_prepared_stop_at_safe_point`). The final acknowledgement is the
     /// existing Release publication consumed by `complete_reclaim` with
     /// Acquire, so a deferred Thread/root/stack resource cannot be reclaimed
     /// before the target has completed all four conditions.
-    pub(crate) fn complete_stop_at_safe_point<T: RemoteStopSafePoint>(
-        &self,
-        request: StopRequest,
-        target: &mut T,
-    ) -> Result<(), RemoteStopError> {
-        let witness = self.prepare_stop_at_safe_point(request, target)?;
-        target.release_root_residency();
-        self.commit_prepared_stop_at_safe_point(witness, target);
-        Ok(())
-    }
-
     pub(crate) fn prepare_stop_at_safe_point<T: RemoteStopSafePoint>(
         &self,
         request: StopRequest,
@@ -793,9 +778,7 @@ mod tests {
             notification => panic!("expected stop request, got {notification:?}"),
         };
         let mut target = SafePointModel::new(identity);
-        mailbox
-            .complete_stop_at_safe_point(request, &mut target)
-            .unwrap();
+        complete_stop(mailbox, request, &mut target).unwrap();
     }
 
     struct SafePointModel {
@@ -820,6 +803,30 @@ mod tests {
                 cleanup_quiescent: true,
             }
         }
+    }
+
+    impl SafePointModel {
+        /// The model's root switch, which production makes between
+        /// `prepare_stop_at_safe_point` and `commit_prepared_stop_at_safe_point`
+        /// (`prepare_stop_root_switch` and `commit_stop_root_switch`).
+        fn release_root_residency(&mut self) {
+            assert!(self.user_return_prevented);
+            assert!(!self.residency_released);
+            self.residency_released = true;
+        }
+    }
+
+    /// A Stop completed at the safe point as production completes it: the
+    /// precommit, the root switch, then the commit and acknowledgement.
+    fn complete_stop(
+        mailbox: &RendezvousMailbox,
+        request: StopRequest,
+        target: &mut SafePointModel,
+    ) -> Result<(), RemoteStopError> {
+        let witness = mailbox.prepare_stop_at_safe_point(request, target)?;
+        target.release_root_residency();
+        mailbox.commit_prepared_stop_at_safe_point(witness, target);
+        Ok(())
     }
 
     impl RemoteStopSafePoint for SafePointModel {
@@ -855,12 +862,6 @@ mod tests {
             self.running_released = true;
         }
 
-        fn release_root_residency(&mut self) {
-            assert!(self.user_return_prevented);
-            assert!(!self.residency_released);
-            self.residency_released = true;
-        }
-
         fn deferred_cleanup_is_quiescent(&self) -> bool {
             self.residency_released && self.cleanup_quiescent
         }
@@ -877,9 +878,7 @@ mod tests {
             notification => panic!("expected stop request, got {notification:?}"),
         };
         let mut target = SafePointModel::new(stop_identity);
-        mailbox
-            .complete_stop_at_safe_point(request, &mut target)
-            .unwrap();
+        complete_stop(&mailbox, request, &mut target).unwrap();
         assert!(target.user_return_prevented);
         assert!(target.running_released);
         assert!(target.residency_released);
@@ -905,7 +904,7 @@ mod tests {
                 target.user_access_disabled = false;
             }
             assert_eq!(
-                mailbox.complete_stop_at_safe_point(request, &mut target),
+                complete_stop(&mailbox, request, &mut target),
                 Err(RemoteStopError::UnsafePrecommit)
             );
             assert!(!target.running_released);
@@ -959,15 +958,13 @@ mod tests {
         .unwrap();
         let mut wrong = SafePointModel::new(wrong_identity);
         assert_eq!(
-            mailbox.complete_stop_at_safe_point(request, &mut wrong),
+            complete_stop(&mailbox, request, &mut wrong),
             Err(RemoteStopError::WrongIdentity)
         );
         let mut target = SafePointModel::new(stop_identity);
-        mailbox
-            .complete_stop_at_safe_point(request, &mut target)
-            .unwrap();
+        complete_stop(&mailbox, request, &mut target).unwrap();
         assert_eq!(
-            mailbox.complete_stop_at_safe_point(request, &mut target),
+            complete_stop(&mailbox, request, &mut target),
             Err(RemoteStopError::AlreadyAcknowledged)
         );
         assert_eq!(mailbox.complete_reclaim(deferred).unwrap(), 0x66);
@@ -993,7 +990,7 @@ mod tests {
         };
         let mut wrong_target = SafePointModel::new(wrong);
         assert_eq!(
-            mailbox.complete_stop_at_safe_point(request, &mut wrong_target),
+            complete_stop(&mailbox, request, &mut wrong_target),
             Err(RemoteStopError::WrongIdentity)
         );
 
@@ -1157,9 +1154,7 @@ mod tests {
                 match target_mailbox.take_notification() {
                     MailboxNotification::Stop(request) => {
                         let mut model = SafePointModel::new(stop_identity);
-                        target_mailbox
-                            .complete_stop_at_safe_point(request, &mut model)
-                            .unwrap();
+                        complete_stop(&target_mailbox, request, &mut model).unwrap();
                         acknowledged += 1;
                     }
                     MailboxNotification::HoldSafe(request) => {

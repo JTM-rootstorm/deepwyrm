@@ -5,11 +5,14 @@
 //! and the complete live four-level table graph before any temporary entry is
 //! allowed to change.
 
-#![allow(
-    dead_code,
-    reason = "DW0-C1 establishes the live transition boundary before C2 consumes its mapper"
+#![cfg_attr(
+    not(deepwyrm_production_product),
+    allow(
+        dead_code,
+        unused_imports,
+        reason = "the host library build has no caller of the transition and activation tree: the kernel target's boot path and carrier use it, host tests drive it"
+    )
 )]
-
 use super::{
     ACCESSED, CACHE_DISABLE, DIRTY, FrameAddress, GLOBAL, HUGE, NO_EXECUTE, PAGE_SIZE,
     PERMITTED_ENTRY_FLAGS, PRESENT, PagingCapabilities, SOFTWARE_HIGH, SOFTWARE_LOW, USER,
@@ -37,18 +40,8 @@ pub(crate) use activation::ActiveRootSelection;
 pub(crate) use activation::LiveActivePagingTarget;
 #[cfg(all(target_os = "none", target_arch = "x86_64"))]
 pub(crate) use activation::activate_bootstrap_deep_paging;
-pub(crate) use activation::{
-    ActivationCpuState, ActivationPrepareError, ActiveDeepPaging, Cr3ActivationTarget,
-    InactiveRootAuthority, PreparedActivation,
-};
+pub(crate) use activation::{ActiveDeepPaging, InactiveRootAuthority};
 #[cfg(all(target_os = "none", target_arch = "x86_64"))]
 pub(crate) use activation::{IstStackBounds, IstStackLayout};
+pub(crate) use private::LiveTransitionMapper;
 pub(crate) use private::claim_live_transition_mapper;
-#[allow(
-    unused_imports,
-    reason = "C1 facade error types precede their bootstrap and C2 consumers"
-)]
-pub(crate) use private::{
-    LiveTransitionError, LiveTransitionMapper, TransitionActivationHandoff,
-    TransitionAttestationError, TransitionScratchError, TransitionZeroError, TransitionZeroFailure,
-};

@@ -39,17 +39,12 @@ pub(crate) enum TouchedLeaf<'a> {
     /// `large_leaf::touched_large_leaf`): the touch is already served. A
     /// second CPU's touch of a slot another CPU just served meets this.
     Large {
-        /// The run's first frame, 2 MiB-aligned.
-        #[allow(
-            dead_code,
-            reason = "DW2 M10 step 2: read from step 3, by the large serve"
-        )]
+        /// The run's first frame, 2 MiB-aligned. Only host tests read it:
+        /// the serve answers any `Large` as already present.
+        #[cfg(test)]
         frame: FrameAddress,
         /// The entry as read, with the accessed and dirty bits the CPU set.
-        #[allow(
-            dead_code,
-            reason = "DW2 M10 step 2: read from step 3, by the large serve"
-        )]
+        #[cfg(test)]
         entry: u64,
     },
 }

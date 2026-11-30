@@ -112,6 +112,7 @@ pub(super) type SpinService = fn();
 unsafe impl<T> Sync for RuntimeAuthorityLock<T> {}
 
 impl<T> RuntimeAuthorityLock<T> {
+    #[cfg(test)]
     pub(super) const fn new(value: T, spin_service: SpinService) -> Self {
         Self {
             tickets: TicketPair {
@@ -371,6 +372,7 @@ pub(super) struct PagingTiming {
     pub(super) released: fn(PagingSource, Option<u64>, u64),
 }
 
+#[cfg(test)]
 impl PagingTiming {
     /// No timing: the lock alone, as host tests see it.
     pub(super) const NONE: Self = Self {
@@ -379,10 +381,12 @@ impl PagingTiming {
     };
 }
 
+#[cfg(test)]
 fn untimed_now() -> Option<u64> {
     None
 }
 
+#[cfg(test)]
 fn untimed_release(_: PagingSource, _: Option<u64>, _: u64) {}
 
 // SAFETY: `value` is written once before any AP carrier is released, never moved afterward, and
@@ -396,11 +400,12 @@ fn untimed_release(_: PagingSource, _: Option<u64>, _: u64) {}
 unsafe impl<P> Sync for PagingLock<P> {}
 
 impl<P> PagingLock<P> {
+    #[cfg(test)]
     pub(super) const fn new(value: P, spin_service: SpinService) -> Self {
         Self::new_timed(value, spin_service, PagingTiming::NONE)
     }
 
-    /// As [`Self::new`], with P's timing hooks.
+    /// Builds the lock with P's timing hooks (host tests use `new`, untimed).
     pub(super) const fn new_timed(
         value: P,
         spin_service: SpinService,
@@ -414,9 +419,9 @@ impl<P> PagingLock<P> {
         }
     }
 
-    #[cfg_attr(
-        not(test),
-        allow(dead_code, reason = "the lock's host tests take it directly")
+    #[allow(
+        dead_code,
+        reason = "production takes P through acquire_in; kept for the host lock tests and because the compile-fail fixture paging_without_guard.rs (root_switch_ui) proves it is private"
     )]
     fn acquire(&self) -> PagingGuard<'_, P> {
         self.acquire_in(PagingSource::Runtime)

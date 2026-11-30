@@ -125,7 +125,7 @@ fn a_grown_backing_resolves_every_page_to_distinct_allocator_frames_and_cancels_
     let mut cursor = BackingCursor::new(grant.identity());
     let mut frames = BTreeSet::new();
     for page in 0..300 {
-        let resolved = roles.resolve_at(&mut cursor, page * PAGE, true).unwrap();
+        let resolved = roles.resolve_at(&mut cursor, page * PAGE).unwrap();
         assert_eq!(resolved.byte_len, PAGE);
         assert!(in_allocator_ram(&roles, resolved.physical_start));
         assert!(!held.range.overlaps(PageRange {
@@ -135,7 +135,7 @@ fn a_grown_backing_resolves_every_page_to_distinct_allocator_frames_and_cancels_
         assert!(frames.insert(resolved.physical_start), "page {page}");
     }
     assert_eq!(
-        roles.resolve_at(&mut cursor, 300 * PAGE, false).err(),
+        roles.resolve_at(&mut cursor, 300 * PAGE).err(),
         Some(FrameRoleError::WrongRole)
     );
 
@@ -158,7 +158,7 @@ fn a_request_larger_than_the_largest_free_block_takes_runs_that_never_grow() {
     assert!(grant.run_count() >= 2);
     assert_eq!(grant.byte_len(), wanted * PAGE);
     let pieces: Vec<_> = roles
-        .object_segments(grant.identity(), 0, grant.byte_len(), true)
+        .object_segments(grant.identity(), 0, grant.byte_len())
         .unwrap()
         .collect();
     assert_eq!(pieces.len() as u64, grant.run_count());
@@ -250,7 +250,7 @@ fn an_on_demand_backing_commits_scattered_pages_and_a_stepped_release_returns_th
     let mut frames: BTreeSet<u64> = BTreeSet::new();
     for page in committed {
         let physical = roles
-            .resolve_object_page(backing, page * PAGE, true)
+            .resolve_object_page(backing, page * PAGE)
             .unwrap()
             .physical_start;
         assert!(in_allocator_ram(&roles, physical));

@@ -85,10 +85,7 @@ pub(crate) struct S5Proposal {
     pm1b_slp_typ: u8,
 }
 
-#[allow(
-    dead_code,
-    reason = "host ACPI tests inspect the proposal and the authorized command; the target path moves them between discovery, publication and the PM1 write without reading the fields back"
-)]
+#[cfg(test)]
 impl S5Proposal {
     pub(crate) const fn pm1a_control_port(self) -> u16 {
         self.pm1a_control_port
@@ -98,9 +95,6 @@ impl S5Proposal {
     }
     pub(crate) const fn pm1a_slp_typ(self) -> u8 {
         self.pm1a_slp_typ
-    }
-    pub(crate) const fn pm1b_slp_typ(self) -> u8 {
-        self.pm1b_slp_typ
     }
 }
 
@@ -115,10 +109,7 @@ pub(crate) struct S5SoftOff {
     pm1b: Option<(u16, u16)>,
 }
 
-#[allow(
-    dead_code,
-    reason = "host ACPI tests inspect the proposal and the authorized command; the target path moves them between discovery, publication and the PM1 write without reading the fields back"
-)]
+#[cfg(test)]
 impl S5SoftOff {
     pub(crate) const fn pm1a_control_port(self) -> u16 {
         self.pm1a_control_port

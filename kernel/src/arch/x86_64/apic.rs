@@ -26,9 +26,21 @@ const APIC_VERSION: u32 = 0x030;
 const APIC_TASK_PRIORITY: u32 = 0x080;
 const APIC_EOI: u32 = 0x0b0;
 const APIC_SPURIOUS: u32 = 0x0f0;
-#[allow(dead_code, reason = "DW1-E2C target-only BSP vector retirement proof")]
+#[cfg_attr(
+    not(deepwyrm_production_product),
+    allow(
+        dead_code,
+        reason = "the host library build has no caller: DW1-E2C's BSP vector retirement proof (time/live.rs) reads it on the kernel target"
+    )
+)]
 const APIC_IN_SERVICE_BASE: u32 = 0x100;
-#[allow(dead_code, reason = "DW1-E2C target-only BSP vector retirement proof")]
+#[cfg_attr(
+    not(deepwyrm_production_product),
+    allow(
+        dead_code,
+        reason = "the host library build has no caller: DW1-E2C's BSP vector retirement proof (time/live.rs) reads it on the kernel target"
+    )
+)]
 const APIC_INTERRUPT_REQUEST_BASE: u32 = 0x200;
 const APIC_ERROR_STATUS: u32 = 0x280;
 const APIC_INTERRUPT_COMMAND_LOW: u32 = 0x300;
@@ -245,8 +257,14 @@ pub enum IpiOperation {
     Fixed { vector: u8 },
 }
 
-#[allow(dead_code, reason = "DW1-E2C target-only BSP vector retirement proof")]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg_attr(
+    not(deepwyrm_production_product),
+    allow(
+        dead_code,
+        reason = "the host library build has no caller: DW1-E2C's BSP vector retirement proof (time/live.rs) reads it on the kernel target"
+    )
+)]
 pub(crate) struct LocalApicVectorState {
     pub(crate) pending: bool,
     pub(crate) in_service: bool,
@@ -599,7 +617,13 @@ impl LocalApic {
     ///
     /// DW1-E2C uses this only on CPU0 after the IOAPIC route has been proved
     /// masked and Delivery Status idle. Raw xAPIC offsets remain private here.
-    #[allow(dead_code, reason = "DW1-E2C target-only BSP vector retirement proof")]
+    #[cfg_attr(
+        not(deepwyrm_production_product),
+        allow(
+            dead_code,
+            reason = "the host library build has no caller: DW1-E2C's BSP vector retirement proof (time/live.rs) reads it on the kernel target"
+        )
+    )]
     pub(crate) fn vector_state<R: XApicRegisterAccess>(
         &mut self,
         registers: &mut R,

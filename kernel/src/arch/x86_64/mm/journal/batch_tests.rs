@@ -102,7 +102,7 @@ impl Fixture {
         };
         let backing_start = backing.physical_start();
         let frames: std::vec::Vec<u64> = roles
-            .object_segments(backing.identity(), 0, PAGES * BASE_PAGE_SIZE, true)
+            .object_segments(backing.identity(), 0, PAGES * BASE_PAGE_SIZE)
             .unwrap()
             .flat_map(|segment| {
                 (0..segment.byte_len / BASE_PAGE_SIZE)

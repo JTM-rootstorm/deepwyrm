@@ -22,14 +22,7 @@ use crate::task::ProcessKey;
 
 #[path = "retiring_root.rs"]
 mod retiring_root;
-#[allow(
-    unused_imports,
-    reason = "the integrated carrier steps retiring roots; host tests reach the rest"
-)]
-pub(crate) use retiring_root::{
-    RetiringRootPublisher, TEARDOWN_FIRST_FREE_ENTRIES, TEARDOWN_STEP_ENTRIES,
-    TEARDOWN_STEP_TABLES, TableTeardownStep, TeardownStepStart,
-};
+pub(crate) use retiring_root::{RetiringRootPublisher, TableTeardownStep, TeardownStepStart};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum RootBindingError {
@@ -60,6 +53,7 @@ pub(crate) enum RootBindingError {
 /// remain owned by the primordial table owner and are never walked or reclaimed
 /// as child-owned tables. Low-half publishers cannot address these indices.
 pub(crate) struct KernelHalfBinding {
+    #[cfg(test)]
     primordial_identity: TableIdentity,
     entries: [u64; 256],
 }
@@ -89,6 +83,7 @@ impl KernelHalfBinding {
             }
         }
         Ok(Self {
+            #[cfg(test)]
             primordial_identity: identity,
             entries,
         })
@@ -108,6 +103,7 @@ impl KernelHalfBinding {
             .map_err(|_| RootBindingError::RootMismatch)
     }
 
+    #[cfg(test)]
     pub(crate) const fn primordial_identity(&self) -> TableIdentity {
         self.primordial_identity
     }
@@ -149,10 +145,6 @@ impl KernelExecutionRoot {
 
     pub(crate) const fn root_physical_start(&self) -> u64 {
         self.identity.physical_start()
-    }
-
-    pub(crate) const fn identity(&self) -> TableIdentity {
-        self.identity
     }
 }
 
@@ -749,6 +741,7 @@ impl<const SPACES: usize, const CPUS: usize> AddressSpaceRootBindings<SPACES, CP
         clippy::result_large_err,
         reason = "the allocation-free failure path must return the move-only Process residency owner unchanged"
     )]
+    #[cfg(test)]
     pub(crate) fn activate_kernel_execution_root<T: RootSwitchTarget>(
         &self,
         kernel: &KernelExecutionRoot,
@@ -1168,6 +1161,7 @@ pub(crate) struct PreparedRootSelection {
     binding_generation: u64,
 }
 
+#[cfg(test)]
 impl PreparedRootSelection {
     pub(crate) const fn cpu(&self) -> CpuIndex {
         self.residency.cpu()
@@ -1362,6 +1356,7 @@ pub(crate) struct ActiveKernelExecutionRoot {
     identity: TableIdentity,
 }
 
+#[cfg(test)]
 impl ActiveKernelExecutionRoot {
     pub(crate) const fn cpu(&self) -> CpuIndex {
         self.cpu
@@ -1392,10 +1387,6 @@ pub(crate) struct KernelRootSelectionFailure {
 }
 
 impl KernelRootSelectionFailure {
-    pub(crate) const fn error(&self) -> RootBindingError {
-        self.error
-    }
-
     pub(crate) fn into_parts(
         self,
     ) -> (
@@ -1428,10 +1419,7 @@ impl ActiveRootSelection {
         self.address_space
     }
 
-    pub(crate) const fn root_physical_start(&self) -> u64 {
-        self.root
-    }
-
+    #[cfg(test)]
     pub(crate) const fn identity(&self) -> TableIdentity {
         self.identity
     }

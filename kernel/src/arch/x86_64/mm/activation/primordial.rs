@@ -216,8 +216,6 @@ type Spaces = AddressSpaceAuthority<SPACES, REGIONS>;
 type Regions = AddressRegionObjectAuthority<REGION_OBJECTS, REGION_SLOTS>;
 #[cfg(deepwyrm_dw1e_platform)]
 type RuntimeInterruptPlatform = crate::device::Q35InterruptPlatform;
-#[cfg(not(deepwyrm_dw1e_platform))]
-type RuntimeInterruptPlatform = crate::device::InterruptPlatformModel<8>;
 
 struct ByteStorage<const BYTES: usize>(UnsafeCell<MaybeUninit<[u8; BYTES]>>);
 
@@ -3095,7 +3093,6 @@ enum PreparedTerminalHandoff {
 
 struct TerminalRetirementState {
     retired_process: ProcessKey,
-    retired_root_key: crate::memory::address_region::AddressRegionObjectKey,
     retired_address_space: crate::memory::address_region::AddressSpaceKey,
     /// This Thread's own transition exited the Process (design §11.2.12 rule
     /// 2), captured from the deferred bundle before its reclaim.
@@ -3167,8 +3164,6 @@ fn publish_runtime_shared(
     #[cfg(deepwyrm_dw1e_platform)]
     let interrupt_platform = crate::device::Q35InterruptPlatform::new(q35_ioapic)
         .unwrap_or_else(|error| panic!("DW1-E2C q35 platform initialization failed: {error:?}"));
-    #[cfg(not(deepwyrm_dw1e_platform))]
-    let interrupt_platform = crate::device::InterruptPlatformModel::new();
     // SAFETY: [P-ONESHOT] the 0->1 exchange above admits exactly one writer, and nothing reads the
     // storage before the state-2 Release store below.
     unsafe {
@@ -3830,7 +3825,7 @@ impl<const RANGE_CAPACITY: usize, const ROLE_CAPACITY: usize> PrimordialPlatform
                 .active
                 .target
                 .roles
-                .resolve_at(&mut cursor, object_offset & !(PAGE_SIZE - 1), true)
+                .resolve_at(&mut cursor, object_offset & !(PAGE_SIZE - 1))
                 .map_err(|_| user_access::LiveUserAccessError::MissingOrInvalid)?;
             let frame = FrameAddress::new(page.physical_start, self.active.root.physical_limit())
                 .map_err(|_| user_access::LiveUserAccessError::MissingOrInvalid)?;
@@ -5044,7 +5039,6 @@ impl<const RANGE_CAPACITY: usize, const ROLE_CAPACITY: usize>
         self.end_hold(crate::syscall::HoldEnd::Return);
         TerminalRetirementState {
             retired_process,
-            retired_root_key,
             retired_address_space,
             exits_process,
         }
@@ -5753,10 +5747,6 @@ impl<const RANGE_CAPACITY: usize, const ROLE_CAPACITY: usize>
         } else {
             None
         }
-    }
-
-    fn merge_cleanup(&mut self, cleanup: &mut CleanupQueue<REGISTRY_OBJECTS>) {
-        cleanup.drain_into(&mut self.core.cleanup);
     }
 
     /// Moves the F-service carrier's queued finalizers into this carrier's
@@ -7577,21 +7567,6 @@ impl<const RANGE_CAPACITY: usize, const ROLE_CAPACITY: usize>
             self.stage_local_scheduler_quantum_cancellation(cancelled_quantum);
         }
         self.own.stopping_claim = Some(claim);
-    }
-
-    fn release_root_residency(&mut self) {
-        let previous =
-            match core::mem::replace(&mut self.own.active_root, CarrierActiveRoot::Transitioning) {
-                CarrierActiveRoot::StopPrecommitted(root) => root,
-                _ => panic!("remote stop root release without an exact Process selection"),
-            };
-        match self.paging.lock().enter_kernel_execution_root(previous) {
-            Ok(kernel) => self.own.active_root = CarrierActiveRoot::Kernel(kernel),
-            Err((error, recovered)) => {
-                self.own.active_root = CarrierActiveRoot::StopPrecommitted(recovered);
-                panic!("remote stop kernel-root handoff drifted after Running release: {error:?}");
-            }
-        }
     }
 
     fn deferred_cleanup_is_quiescent(&self) -> bool {

@@ -131,10 +131,6 @@ pub(crate) struct JournalWrite {
     value: u64,
 }
 
-#[allow(
-    dead_code,
-    reason = "the live atomic mapper consumes these accessors after the host journal gate"
-)]
 impl JournalWrite {
     pub(super) const fn new(table: FrameAddress, index: usize, value: u64) -> Self {
         Self {
@@ -193,14 +189,20 @@ const EMPTY_ENTRY: EntryState = EntryState {
     written: false,
 };
 
-#[allow(
-    dead_code,
-    reason = "outside tests, only the live paging state (guest builds) creates journal storage"
+#[cfg_attr(
+    not(deepwyrm_production_product),
+    allow(
+        dead_code,
+        reason = "the host library build has no caller: the kernel target's live paging state creates the storage"
+    )
 )]
 const EMPTY_PAGE: VirtualPage = VirtualPage(0);
-#[allow(
-    dead_code,
-    reason = "outside tests, only the live paging state (guest builds) creates journal storage"
+#[cfg_attr(
+    not(deepwyrm_production_product),
+    allow(
+        dead_code,
+        reason = "the host library build has no caller: the kernel target's live paging state creates the storage"
+    )
 )]
 const EMPTY_WRITE: JournalWrite = JournalWrite {
     table: FrameAddress(0),
@@ -231,9 +233,12 @@ pub(crate) struct JournalStorage<const ENTRY_CAPACITY: usize, const INVALIDATION
     generation: u32,
 }
 
-#[allow(
-    dead_code,
-    reason = "outside tests, only the live paging state (guest builds) creates journal storage"
+#[cfg_attr(
+    not(deepwyrm_production_product),
+    allow(
+        dead_code,
+        reason = "the host library build has no caller: the kernel target's live paging state creates the storage"
+    )
 )]
 impl<const ENTRY_CAPACITY: usize, const INVALIDATION_CAPACITY: usize>
     JournalStorage<ENTRY_CAPACITY, INVALIDATION_CAPACITY>
@@ -334,9 +339,12 @@ impl<const ENTRY_CAPACITY: usize, const INVALIDATION_CAPACITY: usize>
 /// most one more table at each level than it spans, since it need not start
 /// on a table boundary, so a page needs six and 16 MiB thirteen. `None` when
 /// they would not fit `capacity`.
-#[allow(
-    dead_code,
-    reason = "outside tests, only the live map syscall (guest builds) sizes candidates"
+#[cfg_attr(
+    not(deepwyrm_production_product),
+    allow(
+        dead_code,
+        reason = "the host library build has no caller: the kernel target's map syscall sizes its candidates"
+    )
 )]
 pub(crate) fn table_candidates_for(
     byte_len: u64,
@@ -516,7 +524,7 @@ where
         physical_start: u64,
     ) -> Result<(), OwnedPageTableJournalError<T::Error>> {
         let mut cursor = BackingCursor::for_backing(self.leaf_cursor, backing);
-        self.check_leaf(&mut cursor, object_offset, physical_start, false)?;
+        self.check_leaf(&mut cursor, object_offset, physical_start)?;
         self.leaf_cursor = Some(cursor);
         self.leaf_authorization = Some(LeafAuthorization {
             cursor,
@@ -549,11 +557,10 @@ where
         cursor: &mut BackingCursor,
         object_offset: u64,
         physical_start: u64,
-        writable: bool,
     ) -> Result<(), OwnedPageTableJournalError<T::Error>> {
         let page = self
             .roles
-            .resolve_at(cursor, object_offset, writable)
+            .resolve_at(cursor, object_offset)
             .map_err(OwnedPageTableJournalError::FrameRole)?;
         if page.physical_start != physical_start {
             return Err(OwnedPageTableJournalError::FrameRole(
@@ -729,7 +736,6 @@ where
             .mutations()
             .last()
             .ok_or(OwnedPageTableJournalError::InvalidPlan)?;
-        let required_writable = leaf_mutation.replacement() & super::WRITABLE != 0;
         let mut cursor = authorization.cursor;
         // A large authorisation authorises only a large plan, and a large
         // plan only with one: its leaf and its run are checked again here,
@@ -739,7 +745,6 @@ where
                 &mut cursor,
                 authorization.object_offset,
                 authorization.physical_start,
-                required_writable,
             )?,
             (Some(backing), 1) => {
                 self.check_large_leaf_mutation(plan.page(), leaf_mutation, leaf)?;
@@ -748,7 +753,6 @@ where
                     &mut cursor,
                     authorization.object_offset,
                     authorization.physical_start,
-                    required_writable,
                 )?;
             }
             _ => return Err(OwnedPageTableJournalError::UnauthorizedLeaf),

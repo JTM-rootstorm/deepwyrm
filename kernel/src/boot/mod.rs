@@ -287,9 +287,12 @@ impl ValidatedBootInfo {
     }
 
     /// Returns the copied kernel-internal grants admitted from optional kind 4.
-    #[allow(
-        dead_code,
-        reason = "the freestanding primordial path consumes D4 grants; host tests inspect them directly"
+    #[cfg_attr(
+        not(deepwyrm_production_product),
+        allow(
+            dead_code,
+            reason = "the host library build has no caller: the kernel target's primordial path takes the grants"
+        )
     )]
     pub(crate) const fn boot_resource_grants(&self) -> BootResourceGrants {
         self.boot_resource_grants

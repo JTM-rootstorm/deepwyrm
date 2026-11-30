@@ -9,11 +9,6 @@
 //! deleted the authorities, and S2K-3 replaced the depth check with the
 //! compile-time `GuardFree` token.
 
-#![allow(
-    dead_code,
-    reason = "the reservation is consumed by target-only runtimes; the host build sees only its test"
-)]
-
 use core::marker::PhantomData;
 
 use crate::task::ThreadKey;
@@ -29,7 +24,7 @@ pub(crate) enum RuntimePhaseError {
 /// It contains no guard and borrows no stationary authority.  The later
 /// prepare/commit adapters use it to prove that a usercopy/paging phase did
 /// not resume under a different Thread or Process-root binding generation.
-#[must_use = "a runtime phase must be revalidated or explicitly aborted"]
+#[must_use = "a runtime phase must be revalidated"]
 pub(crate) struct RuntimePhaseReservation {
     thread: ThreadKey,
     root_generation: u64,
@@ -60,8 +55,6 @@ impl RuntimePhaseReservation {
         }
         Ok(())
     }
-
-    pub(crate) fn abort(self) {}
 }
 
 #[cfg(test)]

@@ -497,10 +497,6 @@ impl Buddy {
     ///
     /// `ranges` is the slice of initial ranges the buddy was seeded with:
     /// the same length as `bases` and the same contents.
-    #[allow(
-        dead_code,
-        reason = "DW2 M10 step 1: used from step 3, through the large serve's commit"
-    )]
     pub(super) unsafe fn allocate_aligned(
         &mut self,
         ranges: &[PageRange],
@@ -527,10 +523,6 @@ impl Buddy {
     }
 
     /// Whether a free block of at least `order` exists.
-    #[allow(
-        dead_code,
-        reason = "DW2 M10 step 1: used from step 3, through the large serve's admission"
-    )]
     pub(super) const fn has_free_order(&self, order: u32) -> bool {
         order <= MAX_ORDER && self.nonempty >> order != 0
     }

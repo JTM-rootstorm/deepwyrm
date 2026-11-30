@@ -116,7 +116,7 @@ fn grown() -> (Manager, &'static Model) {
 
 fn resolve(roles: &Manager, backing: BackingIdentity, page: u64) -> Result<u64, FrameRoleError> {
     roles
-        .resolve_object_page(backing, page * PAGE, true)
+        .resolve_object_page(backing, page * PAGE)
         .map(|segment| segment.physical_start)
 }
 
@@ -143,7 +143,7 @@ fn assert_run_resolves(roles: &Manager, backing: BackingIdentity, first: u64, ph
         assert_eq!(resolve(roles, backing, first + offset), Ok(expected));
         assert_eq!(
             roles
-                .resolve_at(&mut cursor, (first + offset) * PAGE, true)
+                .resolve_at(&mut cursor, (first + offset) * PAGE)
                 .map(|segment| segment.physical_start),
             Ok(expected)
         );

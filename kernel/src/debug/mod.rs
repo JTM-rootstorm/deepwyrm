@@ -149,15 +149,17 @@ impl<P: BytePortIo> Write for Com1<P> {
 
 /// Severity used in the stable, kernel-only serial prefix.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-#[allow(
-    dead_code,
-    reason = "the bounded diagnostic vocabulary is established before all call sites exist"
+#[cfg_attr(
+    not(deepwyrm_production_product),
+    allow(
+        dead_code,
+        reason = "host builds emit no warning record; the kernel target does"
+    )
 )]
 pub(crate) enum DiagnosticLevel {
     Info,
     Warn,
     Error,
-    Panic,
 }
 
 impl DiagnosticLevel {
@@ -166,7 +168,6 @@ impl DiagnosticLevel {
             Self::Info => "INFO",
             Self::Warn => "WARN",
             Self::Error => "ERROR",
-            Self::Panic => "PANIC",
         }
     }
 }
@@ -194,9 +195,12 @@ fn current_cpu_id_for_diagnostics() -> Option<u32> {
 }
 
 #[cfg(not(all(target_os = "none", target_arch = "x86_64")))]
-#[allow(
-    dead_code,
-    reason = "the target-only panic emitter consumes this architecture-neutral fallback"
+#[cfg_attr(
+    not(deepwyrm_production_product),
+    allow(
+        dead_code,
+        reason = "a host-only fallback: the host library has no panic emitter; host tests call it"
+    )
 )]
 const fn current_cpu_id_for_diagnostics() -> Option<u32> {
     None

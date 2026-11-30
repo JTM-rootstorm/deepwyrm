@@ -48,12 +48,12 @@ fn publication_leaves_an_even_sequence_and_counts_publications() {
     let m = mirror();
     let before = read_cpu_on(&m, cpu(2)).publications;
     publish_current_on(&m, cpu(2), 1, 2, 4, 5, 6, LivenessEvent::Preempted);
-    publish_current_on(&m, cpu(2), 7, 8, 10, 11, 12, LivenessEvent::QuantumExpired);
+    publish_current_on(&m, cpu(2), 7, 8, 10, 11, 12, LivenessEvent::IdleEntered);
     let after = read_cpu_on(&m, cpu(2));
     assert!(after.consistent);
     assert_eq!(after.publications, before + 2);
     assert_eq!(after.thread, 7);
-    assert_eq!(after.event, LivenessEvent::QuantumExpired as u32);
+    assert_eq!(after.event, LivenessEvent::IdleEntered as u32);
     assert!(m.cpus[2].sequence.load(Ordering::Relaxed).is_multiple_of(2));
 }
 
@@ -169,7 +169,6 @@ fn event_ordinals_are_stable_for_the_gdb_script_and_serial_records() {
     assert_eq!(LivenessEvent::None as u32, 0);
     assert_eq!(LivenessEvent::CarrierSelected as u32, 1);
     assert_eq!(LivenessEvent::Preempted as u32, 2);
-    assert_eq!(LivenessEvent::QuantumExpired as u32, 3);
     assert_eq!(LivenessEvent::IdleEntered as u32, 4);
     assert_eq!(LivenessEvent::TerminationPrepared as u32, 5);
     assert_eq!(LivenessEvent::Dispatched as u32, 6);

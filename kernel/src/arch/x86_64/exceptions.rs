@@ -259,9 +259,12 @@ pub(crate) struct UserExceptionRecord {
 }
 
 impl UserExceptionRecord {
-    #[allow(
-        dead_code,
-        reason = "E4 exposes the architecture-neutral task handoff before the primordial runtime binds its handler"
+    #[cfg_attr(
+        not(deepwyrm_production_product),
+        allow(
+            dead_code,
+            reason = "the host library build has no caller: the kernel target's primordial runtime hands user exceptions to the task"
+        )
     )]
     pub(crate) const fn task_exception(self) -> crate::task::TaskExceptionRecord {
         crate::task::TaskExceptionRecord::new(self.exception_type, self.detail, self.fault_address)
