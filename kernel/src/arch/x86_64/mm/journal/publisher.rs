@@ -337,6 +337,51 @@ where
         Ok(true)
     }
 
+    /// Publishes the large leaf of the 2 MiB slot at `slot` of the on-demand
+    /// `mapping` (DW2 §18.1 decisions 2 and 6): the object's large run there,
+    /// with the mapping's permissions, its missing PDPT and PD from this
+    /// publisher's candidates, in one journal. The slot's page-directory
+    /// entry must be 0. See [`super::large_leaf::publish_large_leaf`].
+    #[cfg_attr(
+        not(all(deepwyrm_integrated, target_os = "none", target_arch = "x86_64")),
+        allow(
+            dead_code,
+            reason = "the live large serve is its only caller outside tests"
+        )
+    )]
+    pub(crate) fn publish_large_leaf(
+        &mut self,
+        mapping: &Mapping,
+        slot: u64,
+    ) -> Result<(), X86AddressSpacePublishError<T::Error>> {
+        validate_mapping_batch(
+            self.roles,
+            self.address_space,
+            self.region,
+            core::slice::from_ref(mapping),
+        )?;
+        let mut journal = OwnedPageTableJournal::<
+            _,
+            RANGE_CAPACITY,
+            ROLE_CAPACITY,
+            CANDIDATE_CAPACITY,
+            ENTRY_CAPACITY,
+            INVALIDATION_CAPACITY,
+        >::new(
+            self.target,
+            self.storage,
+            self.roles,
+            self.root_identity,
+            self.root.physical_limit(),
+            self.candidates,
+        )
+        .map_err(X86AddressSpacePublishError::FrameRole)?;
+        super::large_leaf::publish_large_leaf(self.root, &mut journal, mapping, slot)?;
+        journal
+            .publish()
+            .map_err(X86AddressSpacePublishError::Journal)
+    }
+
     /// One walk from the root to the leaf a touch at `address` of `mapping`
     /// needs, writing nothing (DW2 §13.16 part e1): this publisher's
     /// [`TouchedLeafWriter::find_touched_leaf`], whose place carries this

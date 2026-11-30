@@ -8,10 +8,6 @@ use crate::memory::frame_roles::LargeCounts;
 
 /// Why a touch that could have been a 2 MiB serve was served at 4 KiB
 /// (DW2 §18.1 decision 2), in the `fault-large-fallback` line's order.
-#[allow(
-    dead_code,
-    reason = "DW2 M10 step 2: recorded from step 3, by the large serve"
-)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum LargeFallback {
     /// No free order-9 block.
@@ -54,20 +50,12 @@ impl LargeTally {
     }
 
     /// A touch was served with a new 2 MiB run and its large leaf.
-    #[allow(
-        dead_code,
-        reason = "DW2 M10 step 2: recorded from step 3, by the large serve"
-    )]
     pub(crate) fn served(&self) {
         self.served.fetch_add(1, Ordering::Relaxed);
     }
 
     /// A touch mapped an already-committed large run with one large leaf
     /// (DW2 §18.1 decision 6).
-    #[allow(
-        dead_code,
-        reason = "DW2 M10 step 2: recorded from step 3, by the large serve"
-    )]
     pub(crate) fn mapped(&self) {
         self.mapped.fetch_add(1, Ordering::Relaxed);
     }
@@ -86,10 +74,6 @@ impl LargeTally {
     }
 
     /// A touch fell back to 4 KiB for `why`.
-    #[allow(
-        dead_code,
-        reason = "DW2 M10 step 2: recorded from step 3, by the large serve"
-    )]
     pub(crate) fn fell_back(&self, why: LargeFallback) {
         self.fallbacks[why as usize].fetch_add(1, Ordering::Relaxed);
     }

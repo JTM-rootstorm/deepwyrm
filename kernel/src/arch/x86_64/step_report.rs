@@ -31,6 +31,8 @@ use core::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
 mod large;
 mod pressure;
 
+pub(crate) use large::LargeFallback;
+
 /// A call in steps.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum StepCall {
@@ -881,6 +883,24 @@ impl<const CPUS: usize> StepTally<CPUS> {
     /// [`large::LargeTally::split_counted`].
     pub(crate) fn large_split_counted(&self, counts: crate::memory::frame_roles::LargeCounts) {
         self.large.split_counted(counts);
+    }
+
+    /// A touch was served with a new 2 MiB run (DW2 §18.2): see
+    /// [`large::LargeTally::served`].
+    pub(crate) fn large_served(&self) {
+        self.large.served();
+    }
+
+    /// A touch mapped an already-committed large run (DW2 §18.1 decision
+    /// 6): see [`large::LargeTally::mapped`].
+    pub(crate) fn large_mapped(&self) {
+        self.large.mapped();
+    }
+
+    /// A touch fell back to 4 KiB for `why` (DW2 §18.2): see
+    /// [`large::LargeTally::fell_back`].
+    pub(crate) fn large_fell_back(&self, why: LargeFallback) {
+        self.large.fell_back(why);
     }
 
     /// A commit step began at `began`, admitted from `admit_began` to
@@ -1899,6 +1919,21 @@ mod live {
         TALLY.large_leaves_cleared(count);
     }
 
+    /// A 2 MiB serve (see [`StepTally::large_served`]).
+    pub(crate) fn large_served() {
+        TALLY.large_served();
+    }
+
+    /// A large run mapped (see [`StepTally::large_mapped`]).
+    pub(crate) fn large_mapped() {
+        TALLY.large_mapped();
+    }
+
+    /// A 2 MiB fallback (see [`StepTally::large_fell_back`]).
+    pub(crate) fn large_fell_back(why: super::LargeFallback) {
+        TALLY.large_fell_back(why);
+    }
+
     /// The role manager's split counts after a release step (see
     /// [`StepTally::large_split_counted`]).
     #[cfg(deepwyrm_integrated)]
@@ -1959,7 +1994,9 @@ pub(crate) use live::{
     timed_nested, usage_checked, window_declined, windows_changed,
 };
 #[cfg(all(deepwyrm_integrated, target_os = "none", target_arch = "x86_64"))]
-pub(crate) use live::{large_split_counted, pool_refused};
+pub(crate) use live::{
+    large_fell_back, large_mapped, large_served, large_split_counted, pool_refused,
+};
 
 #[cfg(test)]
 mod tests {

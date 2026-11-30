@@ -1,5 +1,8 @@
 use super::*;
 
+/// The alignment of a large user page (DW2 §18.1 decision 8).
+const LARGE_GAP_ALIGN: u64 = 512 * PAGE_SIZE;
+
 impl<const SLOTS: usize> AddressRegion<SLOTS> {
     pub(crate) const fn address_space_key(&self) -> AddressSpaceKey {
         self.address_space
@@ -310,6 +313,25 @@ impl<const SLOTS: usize> AddressRegion<SLOTS> {
                 ));
             }
         };
+        // DW2 §18.1 decision 8: a gap where 2 MiB serves can be made first.
+        let large_gap = if self.wants_large_gap(authority, &authorization, room, protection) {
+            self.large_gap(region_end, room, object_offset)
+        } else {
+            None
+        };
+        if let Some(candidate) = large_gap {
+            let final_releases = self.map(
+                authority,
+                registry,
+                publisher,
+                candidate,
+                authorization,
+                object_offset,
+                byte_len,
+                protection,
+            )?;
+            return Ok((candidate, final_releases));
+        }
         let mut candidate = self.start;
         for _ in 0..SLOTS {
             let candidate_end = match candidate.checked_add(room) {
@@ -356,6 +378,56 @@ impl<const SLOTS: usize> AddressRegion<SLOTS> {
             authorization,
             AddressRegionError::NoSpace,
         ))
+    }
+
+    /// Whether a map without FIXED of `room` bytes looks first for a gap
+    /// where 2 MiB serves can be made (DW2 §18.1 decision 8): the object is
+    /// on demand, the map is at least 2 MiB, so the object is too, and it is
+    /// not executable (a large leaf never is).
+    fn wants_large_gap<const OBJECTS: usize, const LEASES: usize>(
+        &self,
+        authority: &MemoryObjectAuthority<OBJECTS, LEASES>,
+        authorization: &MapAuthorization,
+        room: u64,
+        protection: Protection,
+    ) -> bool {
+        room >= LARGE_GAP_ALIGN
+            && !protection.executable()
+            && authorization
+                .capture(self.address_space, self.region)
+                .ok()
+                .and_then(|captured| authority.object_info(captured.object()).ok())
+                .is_some_and(|info| info.kind() == super::super::object::MemoryObjectKind::OnDemand)
+    }
+
+    /// The lowest address in this region, inside `[self.start, region_end)`,
+    /// where `room` bytes are free and which agrees with `object_offset`
+    /// modulo 2 MiB (DW2 §18.1 decision 8), or `None`. Like the search of
+    /// `map_anywhere_with_room`, it advances only past existing mappings,
+    /// each time to the next agreeing address, so it considers at most
+    /// `SLOTS + 1` candidates.
+    fn large_gap(&self, region_end: u64, room: u64, object_offset: u64) -> Option<u64> {
+        // The first address at or after `from` agreeing with the offset.
+        let agreeing =
+            |from: u64| from.checked_add(object_offset.wrapping_sub(from) & (LARGE_GAP_ALIGN - 1));
+        let mut candidate = agreeing(self.start)?;
+        for _ in 0..=SLOTS {
+            let candidate_end = candidate.checked_add(room)?;
+            if candidate_end > region_end {
+                return None;
+            }
+            let mut next = candidate;
+            for mapping in self.mappings.iter().flatten().copied() {
+                if candidate < mapping.end() && mapping.virtual_start < candidate_end {
+                    next = next.max(mapping.end());
+                }
+            }
+            if next == candidate {
+                return Some(candidate);
+            }
+            candidate = agreeing(next)?;
+        }
+        None
     }
 
     #[allow(

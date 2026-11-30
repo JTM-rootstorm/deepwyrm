@@ -141,9 +141,12 @@ impl<const RANGE_CAPACITY: usize, const ROLE_CAPACITY: usize>
     /// Whether a large run's block is free now: a buddy block of at least
     /// [`LARGE_ORDER`]. Always `false` before the buddy allocator has
     /// taken over.
-    #[allow(
-        dead_code,
-        reason = "DW2 M10 step 1: used from step 3, by the large serve's admission"
+    #[cfg_attr(
+        not(all(deepwyrm_integrated, target_os = "none", target_arch = "x86_64")),
+        allow(
+            dead_code,
+            reason = "the live large serve is its only caller outside tests"
+        )
     )]
     pub(crate) fn has_large_block(&self) -> bool {
         self.allocator.has_free_order(LARGE_ORDER)
@@ -184,9 +187,12 @@ impl<const RANGE_CAPACITY: usize, const ROLE_CAPACITY: usize>
     /// missing down to its leaf, or `None` when any entry of its leaf is
     /// set. Refused for an eager root and for a slot that is not aligned or
     /// not wholly inside the object.
-    #[allow(
-        dead_code,
-        reason = "DW2 M10 step 1: used from step 3, by the large serve's admission"
+    #[cfg_attr(
+        not(all(deepwyrm_integrated, target_os = "none", target_arch = "x86_64")),
+        allow(
+            dead_code,
+            reason = "the live large serve is its only caller outside tests"
+        )
     )]
     pub(crate) fn large_slot_cost(
         &self,
@@ -208,9 +214,12 @@ impl<const RANGE_CAPACITY: usize, const ROLE_CAPACITY: usize>
     /// leaf's every entry written. `None`, taking nothing, when
     /// [`Self::large_slot_cost`] is; on any refusal every frame taken is
     /// given back. A caller admits the cost first, in the same hold.
-    #[allow(
-        dead_code,
-        reason = "DW2 M10 step 1: used from step 3, by the large serve"
+    #[cfg_attr(
+        not(all(deepwyrm_integrated, target_os = "none", target_arch = "x86_64")),
+        allow(
+            dead_code,
+            reason = "the live large serve is its only caller outside tests"
+        )
     )]
     pub(crate) fn commit_large(
         &mut self,

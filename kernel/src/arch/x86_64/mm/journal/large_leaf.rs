@@ -198,6 +198,96 @@ where
     }
 }
 
+/// Stages in `journal` the large leaf of the 2 MiB slot at `slot` of
+/// `mapping` (DW2 §18.1 decisions 2 and 6), for the large serve. Each check
+/// is I1's, made here again under the hold that publishes, whatever the
+/// serve decided:
+/// - the mapping is valid for this address space and region (the caller
+///   checked it with `validate_mapping_batch`);
+/// - `slot` is a 2 MiB base and the slot lies wholly inside `mapping`, so
+///   inside the object (`slot_object_offset`), else `InvalidMapping`;
+/// - the slot's object offset is a multiple of 2 MiB: the address agrees
+///   with the object offset modulo 2 MiB, else `InvalidMapping`;
+/// - the backing is on demand, else `InvalidMapping`;
+/// - the object's entries at the slot are one large run whose first page is
+///   the slot's (`large_run_at`), else `FrameRole(Absent)`;
+/// - the leaf is non-executable, write-back, user, in the user half, and the
+///   slot's page-directory entry is 0 (`map_large_page`, I7), with at most
+///   the PDPT and PD built from the journal's candidates;
+/// - the journal checks the plan against the authorisation, the run again
+///   and the leaf's writability at commit (`validate_plan`).
+///
+/// Nothing is staged on an error.
+pub(super) fn publish_large_leaf<
+    T,
+    const RANGE_CAPACITY: usize,
+    const ROLE_CAPACITY: usize,
+    const CANDIDATE_CAPACITY: usize,
+    const ENTRY_CAPACITY: usize,
+    const INVALIDATION_CAPACITY: usize,
+>(
+    root: &PageTableRoot,
+    journal: &mut OwnedPageTableJournal<
+        '_,
+        '_,
+        T,
+        RANGE_CAPACITY,
+        ROLE_CAPACITY,
+        CANDIDATE_CAPACITY,
+        ENTRY_CAPACITY,
+        INVALIDATION_CAPACITY,
+    >,
+    mapping: &Mapping,
+    slot: u64,
+) -> Result<(), X86AddressSpacePublishError<T::Error>>
+where
+    T: AtomicPageTableTarget,
+{
+    let invalid = || X86AddressSpacePublishError::InvalidMapping;
+    if !slot.is_multiple_of(LARGE_PAGE_SIZE) {
+        return Err(invalid());
+    }
+    let object_offset = slot_object_offset(mapping, slot).ok_or_else(invalid)?;
+    if !object_offset.is_multiple_of(LARGE_PAGE_SIZE) {
+        return Err(invalid());
+    }
+    let backing = mapping.backing().backing_identity();
+    if !journal.roles().is_on_demand(backing) {
+        return Err(invalid());
+    }
+    let first = object_offset / BASE_PAGE_SIZE;
+    let physical_start = match journal.roles().large_run_at(backing, first) {
+        Ok(Some((start, place))) if place == first => start,
+        Ok(_) => {
+            return Err(X86AddressSpacePublishError::FrameRole(
+                FrameRoleError::Absent,
+            ));
+        }
+        Err(error) => return Err(X86AddressSpacePublishError::FrameRole(error)),
+    };
+    let page = VirtualPage::new(slot).map_err(|_| invalid())?;
+    journal
+        .authorize_large_leaf(backing, object_offset, physical_start)
+        .map_err(X86AddressSpacePublishError::Journal)?;
+    let staged = journal
+        .candidate_addresses_above(root, page, 1)
+        .map_err(X86AddressSpacePublishError::Journal)
+        .and_then(|(candidates, count)| {
+            root.map_large_page(
+                journal,
+                page,
+                physical_start,
+                mapping_permissions(mapping),
+                &candidates[..count],
+            )
+            .map_err(X86AddressSpacePublishError::Map)
+        });
+    if staged.is_err() {
+        journal.clear_leaf_authorization();
+    }
+    staged
+}
+
 /// The object offset of the 2 MiB slot at `slot` in `mapping`, when the
 /// slot lies wholly inside `mapping` (I1); `None` otherwise or on overflow.
 fn slot_object_offset(mapping: &Mapping, slot: u64) -> Option<u64> {

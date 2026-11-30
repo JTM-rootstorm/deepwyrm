@@ -572,16 +572,29 @@ where
         root: &super::PageTableRoot,
         page: VirtualPage,
     ) -> Result<([u64; 3], usize), OwnedPageTableJournalError<T::Error>> {
+        self.candidate_addresses_above(root, page, 0)
+    }
+
+    /// The candidates a plan whose leaf is at `leaf_level` (0: a page
+    /// table's, 1: a page directory's, DW2 §18.2) needs at `page`: one for
+    /// each table missing below the first empty entry above the leaf.
+    pub(super) fn candidate_addresses_above(
+        &mut self,
+        root: &super::PageTableRoot,
+        page: VirtualPage,
+        leaf_level: usize,
+    ) -> Result<([u64; 3], usize), OwnedPageTableJournalError<T::Error>> {
         let mut addresses = [0_u64; 3];
         let mut count = 0;
         let mut current = root.frame();
-        for level_index in (1..=3).rev() {
+        let lowest = leaf_level + 1;
+        for level_index in (lowest..=3).rev() {
             let entry = self
                 .journal
                 .read_entry(current, page.index(level_index))
                 .map_err(journal_error)?;
             if entry == 0 {
-                for missing_parent_level in (1..=level_index).rev() {
+                for missing_parent_level in (lowest..=level_index).rev() {
                     let needed = level_for_index(missing_parent_level - 1);
                     let candidate = self
                         .candidates

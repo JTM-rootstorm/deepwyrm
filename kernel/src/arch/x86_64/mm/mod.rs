@@ -953,10 +953,6 @@ impl PageTableRoot {
     /// the run. As `map_page`, candidates are consumed only by a successful
     /// commit. The plan's leaf level is 1, and the journal authorises it
     /// against the object's large run (`authorize_large_leaf`).
-    #[allow(
-        dead_code,
-        reason = "DW2 M10 step 2: used from step 3, by the large serve; host tests map with it now"
-    )]
     pub fn map_large_page<A: PageTableTransaction>(
         &self,
         access: &mut A,
@@ -1126,7 +1122,8 @@ impl PageTableRoot {
 
     /// The large leaf mapping `page`'s 2 MiB slot, with its entry, or
     /// `None` when the slot's page-directory entry, or a table above it, is
-    /// empty, or that entry names a page table (DW2 §18.2). Writes nothing.
+    /// empty, or a table above it is supervisor-only, or that entry names a
+    /// page table (DW2 §18.2). Writes nothing.
     /// A kernel-half page has no user large leaf and is `None` without a
     /// read (I7: the kernel half's large pages are not user leaves). A PS
     /// entry in the PML4 or a PDPT, or a PS entry in the page directory
@@ -1148,8 +1145,15 @@ impl PageTableRoot {
             if entry == 0 {
                 return Ok(None);
             }
-            let child = decode_intermediate(entry, true, self.physical_limit())
+            let (child, user) = decode_intermediate_any(entry, self.physical_limit())
                 .map_err(|_| MapError::InvalidPath)?;
+            // A supervisor-only table in the user half (the primordial
+            // root keeps the retired AP trampoline's PML4, PDPT and PD
+            // entries supervisor-only) has no large user leaf below it:
+            // `map_large_page` gives every ancestor of one the user bit.
+            if !user {
+                return Ok(None);
+            }
             if child == current || child == self.frame {
                 return Err(MapError::InvalidPath);
             }

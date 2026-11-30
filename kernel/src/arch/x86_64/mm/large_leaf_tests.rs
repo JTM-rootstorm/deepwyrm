@@ -334,3 +334,35 @@ fn each_page_of_a_large_leafs_slot_is_its_page_of_the_run() {
         assert_eq!(large_leaf_page_frame(bad, slot(), limit), Err(()));
     }
 }
+
+/// A supervisor-only table above a user-half slot (the primordial root
+/// keeps the retired AP trampoline's PML4, PDPT and PD entries that way) has
+/// no large user leaf below it: `large_leaf_at` answers `None` at each level
+/// instead of refusing the path, so a publish over such a slot never fails
+/// on it. A user table below a supervisor one is still not read.
+#[test]
+fn a_supervisor_table_above_a_slot_holds_no_large_leaf() {
+    let supervisor = PRESENT | WRITABLE;
+    // PML4[0], PDPT[0] and PD[0] supervisor-only, as the trampoline's.
+    let mut tables = FakeTables::owned_root();
+    tables.entries.insert((0x1000, 0), 0x2000 | supervisor);
+    tables.entries.insert((0x2000, 0), 0x3000 | supervisor);
+    tables.entries.insert((0x3000, 0), 0x4000 | supervisor);
+    for address in [0x10_0000, 0x20_0000, SLOT] {
+        let page = VirtualPage::new(address).unwrap();
+        assert_eq!(
+            root().large_leaf_at(&mut tables, page),
+            Ok(None),
+            "{address:#x}"
+        );
+    }
+    // A user PML4 entry over a supervisor PDPT entry.
+    tables
+        .entries
+        .insert((0x1000, 0), 0x2000 | supervisor | USER);
+    tables
+        .entries
+        .insert((0x2000, slot().index(2)), 0x3000 | supervisor);
+    tables.fail_read = Some((0x3000, slot().index(1)));
+    assert_eq!(root().large_leaf_at(&mut tables, slot()), Ok(None));
+}

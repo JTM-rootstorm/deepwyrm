@@ -10791,7 +10791,14 @@ impl<const RANGE_CAPACITY: usize, const ROLE_CAPACITY: usize>
                 return Outcome::Unserved;
             };
             let mut place = match publisher.find_touched_leaf(&mapping, address) {
-                Ok(crate::arch::x86_64::mm::TouchedLeaf::Found(place)) => place,
+                Ok(crate::arch::x86_64::mm::TouchedLeaf::Found(place)) => {
+                    // The slot has a page table: no 2 MiB serve (DW2
+                    // §18.1 decision 2), counted on the first walk only.
+                    if !windows_closed {
+                        super::large_serve::note_table_fallback(open_window, &mapping, address);
+                    }
+                    place
+                }
                 Ok(crate::arch::x86_64::mm::TouchedLeaf::MissingTables(tables)) => {
                     break 'found tables as u64;
                 }
@@ -10894,6 +10901,32 @@ impl<const RANGE_CAPACITY: usize, const ROLE_CAPACITY: usize>
             }
             return outcome;
         };
+        // The 2 MiB serve first, for a fault's serve only (DW2 §18.1
+        // decisions 2 and 6, `large_serve.rs`): its admission records no
+        // refusal, and anything short of a large leaf takes nothing and
+        // leaves this touch to the 4 KiB serve below, unchanged. After a
+        // large leaf no window is opened or topped up and nothing is
+        // committed ahead (I8).
+        match super::large_serve::serve_large(
+            &mut session,
+            cpu,
+            open_window,
+            &mapping,
+            address,
+            tables,
+            &mut LargeFaultCharges {
+                registry: &mut self.core.registry,
+                tasks: &self.core.tasks,
+                object,
+                process: process.object_id(),
+            },
+        ) {
+            super::large_serve::LargeServe::Served | super::large_serve::LargeServe::Mapped => {
+                return Outcome::Served;
+            }
+            super::large_serve::LargeServe::Unpublished => return Outcome::AlreadyPresent,
+            super::large_serve::LargeServe::Fell => {}
+        }
         // Admit both, together, before taking a frame (§8.4). A quota
         // refusal closes every window and admits once more (DW2 §13.16
         // part e3).
@@ -13003,6 +13036,41 @@ fn commit_ahead_of_stream<const RANGE_CAPACITY: usize, const ROLE_CAPACITY: usiz
         step_report::fault_ahead(began, commit.frames);
     }
     committed
+}
+
+/// A 2 MiB serve's charges (DW2 §18.1 decision 2, `large_serve.rs`): the
+/// object's pages and this Process's tables, admitted together through
+/// `admit_charged_pages_together` directly, so a refusal is recorded
+/// nowhere (I5), and recorded as a 4 KiB serve records them (I4).
+struct LargeFaultCharges<'a> {
+    registry: &'a mut Registry,
+    tasks: &'a Tasks,
+    object: crate::object::ObjectId,
+    process: crate::object::ObjectId,
+}
+
+impl super::large_serve::LargeCharges for LargeFaultCharges<'_> {
+    fn admits(&self, pages: u64, tables: u64) -> bool {
+        crate::syscall::admit_charged_pages_together(
+            self.registry,
+            self.tasks,
+            (self.object, pages),
+            (self.process, tables),
+        )
+        .is_ok()
+    }
+
+    fn record_pages(&mut self, frames: u64) {
+        if frames != 0 {
+            crate::syscall::record_charged_pages(self.registry, self.object, frames);
+        }
+    }
+
+    fn record_tables(&mut self, tables: u64) {
+        if tables != 0 {
+            crate::syscall::record_charged_pages(self.registry, self.process, tables);
+        }
+    }
 }
 
 fn admit_fault_charges(

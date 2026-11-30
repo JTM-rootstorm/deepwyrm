@@ -92,6 +92,10 @@ mod fault_window;
 #[cfg(all(target_os = "none", target_arch = "x86_64"))]
 #[path = "activation/user_access.rs"]
 mod user_access;
+// The 2 MiB serve's decision (DW2 §18.1), host-compiled under `test`.
+#[cfg(any(test, all(target_os = "none", target_arch = "x86_64")))]
+#[path = "activation/large_serve.rs"]
+mod large_serve;
 #[cfg(any(test, all(target_os = "none", target_arch = "x86_64")))]
 use crate::arch::x86_64::syscall::GuardFree;
 #[allow(

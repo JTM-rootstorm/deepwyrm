@@ -242,6 +242,11 @@ impl Fixture {
     }
 
     fn map(&mut self) {
+        self.map_at(START, 0, SPAN);
+    }
+
+    /// Maps `byte_len` bytes of the object from `object_offset` at `at`.
+    fn map_at(&mut self, at: u64, object_offset: u64, byte_len: u64) {
         let mut target = core::mem::take(&mut self.space.target);
         let resolved = crate::handle::resolve_test_internal_owner(
             &mut self.registry,
@@ -272,10 +277,10 @@ impl Fixture {
             &mut self.objects,
             &mut self.registry,
             &mut publisher,
-            START,
+            at,
             authorization,
-            0,
-            SPAN,
+            object_offset,
+            byte_len,
             Protection::READ_WRITE,
         );
         assert!(mapped.is_ok(), "the object maps");
@@ -465,6 +470,51 @@ impl Fixture {
         journal.publish().unwrap();
         self.refill();
         run
+    }
+
+    /// The large serve's publish of the slot at `base` (DW2 §18.4 step 3),
+    /// through this space's publisher; the pool is refilled after.
+    fn publish_large(&mut self, base: u64) -> Result<(), X86AddressSpacePublishError<()>> {
+        let mut target = core::mem::take(&mut self.space.target);
+        let published = self.publish_large_through(&mut target, base);
+        self.space.target = target;
+        published
+    }
+
+    fn publish_large_through<T: AtomicPageTableTarget<Error: core::fmt::Debug>>(
+        &mut self,
+        target: &mut T,
+        base: u64,
+    ) -> Result<(), X86AddressSpacePublishError<T::Error>> {
+        let mapping = self.mapping_at(base);
+        let Space {
+            root,
+            page_tables,
+            candidates,
+            region,
+            ..
+        } = &mut self.space;
+        let published = Self::publisher::<_, ENTRIES>(
+            &mut self.roles,
+            *root,
+            page_tables,
+            candidates,
+            region,
+            target,
+        )
+        .publish_large_leaf(&mapping, base);
+        self.refill();
+        published
+    }
+
+    /// The candidates left in this space's pool, by level.
+    fn pool(&self) -> Vec<TableLevel> {
+        self.space
+            .candidates
+            .iter()
+            .flatten()
+            .map(TableCandidateGrant::level)
+            .collect()
     }
 
     /// The page-directory entry of `address`'s slot, 0 when it or a table
@@ -1134,5 +1184,210 @@ fn two_address_spaces_hold_their_own_large_leaves_of_one_run() {
     assert_eq!(fixture.directory_entry(slot(0)), 0);
     fixture.swap_space();
     assert_eq!(fixture.find(slot(0)), Ok(Found::Missing(1)));
+    assert_eq!(fixture.roles.check_invariants(), Ok(()));
+}
+
+/// DW2 §18.4 step 3: the large serve's publish of a run it committed. A
+/// fresh root takes a PDPT and a PD from the pool and no page table; the
+/// leaf is the run's, writable as the mapping is, and a touch anywhere in
+/// the slot finds it. The next slot needs no table.
+#[test]
+fn the_large_serves_publish_maps_the_run_with_only_the_tables_it_needs() {
+    let mut fixture = Fixture::new();
+    let run = fixture
+        .roles
+        .commit_large(fixture.backing, 0)
+        .unwrap()
+        .expect("the slot is empty")
+        .physical_start;
+    assert_eq!(
+        fixture.pool(),
+        [TableLevel::Pdpt, TableLevel::Pd, TableLevel::Pt]
+    );
+    let [pdpt, pd, pt] = fixture
+        .space
+        .candidates
+        .each_ref()
+        .map(|candidate| candidate.as_ref().unwrap().physical_start());
+    assert_eq!(fixture.publish_large(slot(0)), Ok(()));
+    let leaf = large_leaf(run, true);
+    assert_eq!(fixture.directory_entry(slot(0)), leaf);
+    assert_eq!(
+        fixture.find(slot(0) + 300 * PAGE),
+        Ok(Found::Large(run, leaf))
+    );
+    // The PDPT and the PD are the pool's; its page table was not taken.
+    assert_eq!(table_of(&fixture, slot(0), 2), pdpt);
+    assert_eq!(table_of(&fixture, slot(0), 1), pd);
+    assert_eq!(
+        fixture.space.candidates[2]
+            .as_ref()
+            .map(TableCandidateGrant::physical_start),
+        Some(pt)
+    );
+
+    let second = fixture
+        .roles
+        .commit_large(fixture.backing, LARGE_PAGES)
+        .unwrap()
+        .expect("the slot is empty")
+        .physical_start;
+    let before: Vec<u64> = fixture
+        .space
+        .candidates
+        .iter()
+        .flatten()
+        .map(TableCandidateGrant::physical_start)
+        .collect();
+    assert_eq!(fixture.publish_large(slot(1)), Ok(()));
+    let after: Vec<u64> = fixture
+        .space
+        .candidates
+        .iter()
+        .flatten()
+        .map(TableCandidateGrant::physical_start)
+        .collect();
+    assert_eq!(before, after, "no table was taken for the second slot");
+    assert_eq!(fixture.directory_entry(slot(1)), large_leaf(second, true));
+    assert_eq!(fixture.directory_entry(slot(0)), leaf);
+    assert_eq!(fixture.roles.check_invariants(), Ok(()));
+}
+
+/// Each refusal of the large serve's publish (I1): it stages nothing, takes
+/// no candidate and leaves the page tables as they were.
+#[test]
+fn the_large_serves_publish_refuses_and_changes_nothing() {
+    let refused = |fixture: &mut Fixture, base: u64, expected| {
+        let entries = fixture.space.target.entries.clone();
+        let pool: Vec<u64> = fixture
+            .space
+            .candidates
+            .iter()
+            .flatten()
+            .map(TableCandidateGrant::physical_start)
+            .collect();
+        assert_eq!(fixture.publish_large(base), Err(expected), "{base:#x}");
+        assert_eq!(fixture.space.target.entries, entries, "{base:#x}");
+        let after: Vec<u64> = fixture
+            .space
+            .candidates
+            .iter()
+            .flatten()
+            .map(TableCandidateGrant::physical_start)
+            .collect();
+        assert_eq!(after, pool, "{base:#x}");
+    };
+    let mut fixture = Fixture::new();
+    // No run: the slot is empty, or holds single pages.
+    refused(
+        &mut fixture,
+        slot(0),
+        X86AddressSpacePublishError::FrameRole(FrameRoleError::Absent),
+    );
+    fixture
+        .roles
+        .commit_on_demand_page(fixture.backing, LARGE_PAGES + 3)
+        .unwrap();
+    refused(
+        &mut fixture,
+        slot(1),
+        X86AddressSpacePublishError::FrameRole(FrameRoleError::Absent),
+    );
+    // Not a slot's base.
+    fixture.roles.commit_large(fixture.backing, 0).unwrap();
+    refused(
+        &mut fixture,
+        slot(0) + PAGE,
+        X86AddressSpacePublishError::InvalidMapping,
+    );
+    // A page table in the slot: a 4 KiB leaf of the run is there.
+    fixture.touch(3);
+    refused(
+        &mut fixture,
+        slot(0),
+        X86AddressSpacePublishError::Map(MapError::ExistingMapping),
+    );
+    assert_eq!(fixture.roles.check_invariants(), Ok(()));
+
+    // A mapping that ends inside the last slot.
+    let mut fixture = Fixture::new();
+    fixture
+        .roles
+        .commit_large(fixture.backing, 2 * LARGE_PAGES)
+        .unwrap();
+    fixture
+        .change(slot(2) + 8 * PAGE, LARGE_PAGE_SIZE - 8 * PAGE, None)
+        .unwrap();
+    refused(
+        &mut fixture,
+        slot(2),
+        X86AddressSpacePublishError::InvalidMapping,
+    );
+
+    // A mapping whose addresses disagree with its object offsets modulo
+    // 2 MiB: one page above `START`, from object offset 0.
+    let mut fixture = Fixture::new();
+    fixture.change(START, SPAN, None).unwrap();
+    fixture.map_at(START + PAGE, 0, SPAN - PAGE);
+    fixture.roles.commit_large(fixture.backing, 0).unwrap();
+    refused(
+        &mut fixture,
+        slot(1),
+        X86AddressSpacePublishError::InvalidMapping,
+    );
+    assert_eq!(fixture.roles.check_invariants(), Ok(()));
+}
+
+/// Decision 6 and the serve's recovery: a run committed whose journal
+/// failed to publish stays committed and whole, the slot's entry stays 0,
+/// and the next publish maps the run with nothing committed again. After a
+/// whole-slot protect clears the leaf, a publish maps it again, read-only
+/// now, and a second address space maps the same run.
+#[test]
+fn a_committed_run_without_a_leaf_is_mapped_by_decision_6() {
+    let mut fixture = Fixture::new();
+    let run = fixture
+        .roles
+        .commit_large(fixture.backing, 0)
+        .unwrap()
+        .expect("the slot is empty")
+        .physical_start;
+    let mut target = core::mem::take(&mut fixture.space.target);
+    target.fail_apply_at = Some(target.apply_count + 1);
+    let failed = fixture.publish_large_through(&mut target, slot(0));
+    target.fail_apply_at = None;
+    fixture.space.target = target;
+    assert_eq!(
+        failed,
+        Err(X86AddressSpacePublishError::Journal(
+            OwnedPageTableJournalError::Target(())
+        ))
+    );
+    assert_eq!(fixture.directory_entry(slot(0)), 0);
+    assert_eq!(
+        fixture.roles.large_run_at(fixture.backing, 0),
+        Ok(Some((run, 0)))
+    );
+    assert_eq!(fixture.find(slot(0) + 9 * PAGE), Ok(Found::Missing(3)));
+    assert_eq!(fixture.roles.check_invariants(), Ok(()));
+
+    assert_eq!(fixture.publish_large(slot(0)), Ok(()));
+    assert_eq!(fixture.directory_entry(slot(0)), large_leaf(run, true));
+
+    fixture
+        .change(slot(0), LARGE_PAGE_SIZE, Some(Protection::READ))
+        .unwrap();
+    assert_eq!(fixture.directory_entry(slot(0)), 0);
+    assert_eq!(fixture.publish_large(slot(0)), Ok(()));
+    assert_eq!(fixture.directory_entry(slot(0)), large_leaf(run, false));
+
+    fixture.add_space();
+    fixture.swap_space();
+    assert_eq!(fixture.publish_large(slot(0)), Ok(()));
+    assert_eq!(fixture.directory_entry(slot(0)), large_leaf(run, true));
+    assert_eq!(
+        fixture.roles.large_run_at(fixture.backing, 0),
+        Ok(Some((run, 0)))
+    );
     assert_eq!(fixture.roles.check_invariants(), Ok(()));
 }
