@@ -1546,6 +1546,25 @@ fn walk_user_leaf<
     let mut executable = true;
     for level in (1..=3).rev() {
         let entry = read_entry(current, page.index(level))?;
+        // A PS entry in a page directory (level 1) of the user half, in
+        // this root's own authenticated PD, is a large leaf (DW2 §18.2,
+        // I7): the leaf, with the permissions ANDed down the walk and the
+        // frame the run's base plus the page's offset in its 2 MiB slot.
+        // A PS entry in the PML4 or a PDPT stays refused.
+        if level == 1 && entry & PRESENT != 0 && entry & HUGE != 0 {
+            let frame = crate::arch::x86_64::mm::large_leaf_page_frame(entry, page, limit)
+                .map_err(|()| LiveUserAccessError::MissingOrInvalid)?;
+            // As for a 4 KiB leaf: every entry on the path must be user.
+            if !(user && entry & USER != 0) {
+                return Err(LiveUserAccessError::Permission);
+            }
+            return Ok(LiveUserWalk {
+                user: true,
+                writable: writable && entry & WRITABLE != 0,
+                executable: executable && entry & NO_EXECUTE == 0,
+                physical: frame.address(),
+            });
+        }
         if entry & PRESENT == 0 || entry & HUGE != 0 {
             return Err(LiveUserAccessError::MissingOrInvalid);
         }

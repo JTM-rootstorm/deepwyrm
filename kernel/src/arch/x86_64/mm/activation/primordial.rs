@@ -7119,6 +7119,9 @@ impl<const RANGE_CAPACITY: usize, const ROLE_CAPACITY: usize>
                 }
             }
         }
+        // A release step is what splits a large run (DW2 §18.1 decision 5):
+        // the report's `split=` and `split-skipped=` are the manager's.
+        step_report::large_split_counted(paging.target.roles.large_counts());
     }
 
     fn service_pending_timer_expiries_on_bootstrap(&mut self) {
@@ -10792,6 +10795,11 @@ impl<const RANGE_CAPACITY: usize, const ROLE_CAPACITY: usize>
                 Ok(crate::arch::x86_64::mm::TouchedLeaf::MissingTables(tables)) => {
                     break 'found tables as u64;
                 }
+                // Exactly this mapping's large leaf (DW2 §18.2): another
+                // serve published it after this touch faulted.
+                Ok(crate::arch::x86_64::mm::TouchedLeaf::Large { .. }) => {
+                    return Outcome::AlreadyPresent;
+                }
                 Err(_) => return Outcome::Unserved,
             };
             // Every table exists (DW2 §13.16 part e1): the page alone is
@@ -12713,7 +12721,13 @@ impl<'a, 'v, const RANGE_CAPACITY: usize, const ROLE_CAPACITY: usize> super::fau
     ) -> Option<Self::Place> {
         match self.publisher.find_touched_leaf(mapping, address) {
             Ok(crate::arch::x86_64::mm::TouchedLeaf::Found(place)) => Some(place),
-            Ok(crate::arch::x86_64::mm::TouchedLeaf::MissingTables(_)) | Err(_) => None,
+            // A large leaf declines for tables, to the serve under T, which
+            // answers it (DW2 §18.1 decision 7).
+            Ok(
+                crate::arch::x86_64::mm::TouchedLeaf::MissingTables(_)
+                | crate::arch::x86_64::mm::TouchedLeaf::Large { .. },
+            )
+            | Err(_) => None,
         }
     }
 
@@ -12869,7 +12883,13 @@ impl<'a, 'v, const RANGE_CAPACITY: usize, const ROLE_CAPACITY: usize> super::fau
     ) -> Option<Self::Place> {
         match self.writer.find_touched_leaf(mapping, address) {
             Ok(crate::arch::x86_64::mm::TouchedLeaf::Found(place)) => Some(place),
-            Ok(crate::arch::x86_64::mm::TouchedLeaf::MissingTables(_)) | Err(_) => None,
+            // A large leaf declines for tables, to the serve under T, which
+            // answers it (DW2 §18.1 decision 7).
+            Ok(
+                crate::arch::x86_64::mm::TouchedLeaf::MissingTables(_)
+                | crate::arch::x86_64::mm::TouchedLeaf::Large { .. },
+            )
+            | Err(_) => None,
         }
     }
 

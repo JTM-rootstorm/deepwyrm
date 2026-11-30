@@ -61,7 +61,7 @@ mod test_support;
 #[cfg(test)]
 pub(crate) use test_support::{
     synthetic_allocator_backing, synthetic_device_mmio_backing, synthetic_frame_role_manager,
-    synthetic_immutable_module_backing,
+    synthetic_grown_frame_role_manager, synthetic_immutable_module_backing,
 };
 
 static NEXT_MANAGER_DOMAIN: AtomicU64 = AtomicU64::new(1);

@@ -48,6 +48,21 @@ pub(crate) fn synthetic_frame_role_manager<
     FrameRoleManager::new(allocator).expect("test role manager initializes")
 }
 
+/// As [`synthetic_frame_role_manager`], grown once, so the buddy allocator
+/// holds the free frames: a large run's aligned take needs it (DW2 §18.2).
+#[cfg(test)]
+pub(crate) fn synthetic_grown_frame_role_manager<
+    const RANGE_CAPACITY: usize,
+    const ROLE_CAPACITY: usize,
+>(
+    physical_start: u64,
+    page_count: u64,
+) -> FrameRoleManager<RANGE_CAPACITY, ROLE_CAPACITY> {
+    let mut roles = synthetic_frame_role_manager(physical_start, page_count);
+    grow_in_leaked_runs(&mut roles, 1);
+    roles
+}
+
 #[cfg(test)]
 #[allow(
     unsafe_code,

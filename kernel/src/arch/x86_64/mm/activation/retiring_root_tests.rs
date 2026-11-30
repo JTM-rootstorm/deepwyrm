@@ -6,7 +6,7 @@ extern crate std;
 use std::collections::{BTreeMap, BTreeSet};
 use std::vec::Vec;
 
-use super::super::super::super::{PRESENT, PagingCapabilities, USER, WRITABLE};
+use super::super::super::super::{NO_EXECUTE, PRESENT, PagingCapabilities, USER, WRITABLE};
 use super::*;
 use crate::arch::x86_64::mm::VirtualPage;
 use crate::arch::x86_64::mm::journal::target_seal;
@@ -324,11 +324,17 @@ fn the_highest_mapping_is_torn_down_one_table_per_step_within_the_bound() {
     fixture.teardown_root().unwrap();
 }
 
-/// Item 2: a large leaf in a PD or a PDPT is refused, not read as a table,
-/// and nothing is freed.
+/// Item 2 with DW2 §18.2 (I7): a PS entry in a PDPT, or one in a PD that
+/// is no valid large user leaf, is refused, not read as a table, and
+/// nothing is freed.
 #[test]
-fn a_large_leaf_is_refused() {
-    for level in [TableLevel::Pd, TableLevel::Pdpt] {
+fn a_large_leaf_above_a_pd_or_malformed_is_refused() {
+    let valid = 0x4000_0000 | HUGE | PRESENT | WRITABLE | USER | NO_EXECUTE;
+    for (level, entry) in [
+        (TableLevel::Pdpt, valid),
+        (TableLevel::Pd, valid & !NO_EXECUTE),
+        (TableLevel::Pd, valid | 1 << 12),
+    ] {
         let mut fixture = Fixture::new();
         let pdpt = fixture.table(TableLevel::Pdpt, fixture.root, 3);
         let holder = match level {
@@ -338,20 +344,52 @@ fn a_large_leaf_is_refused() {
                 unreachable!("only PDs and PDPTs hold large leaves")
             }
         };
-        fixture.target.entries.insert(
-            (holder.physical_start(), 17),
-            0x4000_0000 | HUGE | PRESENT | WRITABLE | USER,
-        );
+        fixture
+            .target
+            .entries
+            .insert((holder.physical_start(), 17), entry);
         fixture
             .bindings
             .begin_retiring(fixture.child, fixture.space)
             .unwrap();
         let free = fixture.roles.available_frames();
         let tables = fixture.table_count();
-        assert_eq!(fixture.step(), Err(RootBindingError::LargeLeaf));
+        assert_eq!(
+            fixture.step(),
+            Err(RootBindingError::LargeLeaf),
+            "{entry:#x}"
+        );
         assert_eq!(fixture.roles.available_frames(), free);
         assert_eq!(fixture.table_count(), tables);
     }
+}
+
+/// DW2 §18.2: a large user leaf in a PD owns no table and names its
+/// object's frames, so a step reads it and skips it, and frees the PD and
+/// every table around it as before; the root's proof then finds nothing.
+#[test]
+fn a_large_leaf_in_a_pd_is_read_and_skipped() {
+    let mut fixture = Fixture::new();
+    let initial = fixture.roles.available_frames();
+    let pdpt = fixture.table(TableLevel::Pdpt, fixture.root, 3);
+    let pd = fixture.table(TableLevel::Pd, pdpt, 9);
+    let large = 0x4000_0000 | HUGE | PRESENT | WRITABLE | USER | NO_EXECUTE;
+    for index in [0, 17, 511] {
+        fixture.target.entries.insert(
+            (pd.physical_start(), index),
+            large + index as u64 * 0x20_0000,
+        );
+    }
+    let pt = fixture.page_table(pd, 18, &[0, 3]);
+    fixture
+        .bindings
+        .begin_retiring(fixture.child, fixture.space)
+        .unwrap();
+    let steps = fixture.steps_to_empty();
+    assert_eq!(steps.iter().map(|step| step.freed()).sum::<u32>(), 3);
+    assert_eq!(fixture.target.reads_of(pt), 0);
+    assert_eq!(fixture.roles.available_frames(), initial);
+    fixture.teardown_root().unwrap();
 }
 
 /// Items 0, 1 and 4: the teardown publisher exists only for an owned,

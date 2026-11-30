@@ -22,6 +22,8 @@ use crate::memory::frame_roles::{
     TableCandidateGrant, TableCommitParent, TableIdentity, TableLevel,
 };
 
+#[path = "journal/large_leaf.rs"]
+mod large_leaf;
 #[cfg(any(test, all(target_os = "none", target_arch = "x86_64")))]
 #[path = "journal/pin_tracked.rs"]
 mod pin_tracked;
@@ -421,6 +423,10 @@ struct LeafAuthorization {
     cursor: BackingCursor,
     object_offset: u64,
     physical_start: u64,
+    /// `Some(backing)` for a large leaf's authorisation
+    /// ([`OwnedPageTableJournal::authorize_large_leaf`]): only a large
+    /// plan accepts it, and a large plan accepts nothing else (DW2 §18.2).
+    large: Option<BackingIdentity>,
 }
 
 /// A role-authenticated journal for exactly one committed four-level root.
@@ -516,6 +522,7 @@ where
             cursor,
             object_offset,
             physical_start,
+            large: None,
         });
         Ok(())
     }
@@ -679,9 +686,15 @@ where
         &mut self,
         plan: &MutationPlan,
     ) -> Result<(), OwnedPageTableJournalError<T::Error>> {
-        if plan.root().address() != self.root.physical_start()
+        // A 4 KiB plan's leaf is in a page table (level 0) and its path has
+        // three ancestor entries; a large plan's leaf is in a page directory
+        // (level 1) and its path has two (DW2 §18.2). No other level is a
+        // plan's.
+        let leaf_level = plan.leaf_level();
+        if leaf_level > 1
+            || plan.root().address() != self.root.physical_start()
             || plan.mutations().is_empty()
-            || plan.assertions().len() + plan.mutations().len() != PAGE_PLAN_ENTRIES
+            || plan.assertions().len() + plan.mutations().len() != PAGE_PLAN_ENTRIES - leaf_level
             || plan.new_tables().len() >= plan.mutations().len()
         {
             return Err(OwnedPageTableJournalError::InvalidPlan);
@@ -705,12 +718,28 @@ where
             .ok_or(OwnedPageTableJournalError::InvalidPlan)?;
         let required_writable = leaf_mutation.replacement() & super::WRITABLE != 0;
         let mut cursor = authorization.cursor;
-        self.check_leaf(
-            &mut cursor,
-            authorization.object_offset,
-            authorization.physical_start,
-            required_writable,
-        )?;
+        // A large authorisation authorises only a large plan, and a large
+        // plan only with one: its leaf and its run are checked again here,
+        // at commit (I1).
+        match (authorization.large, leaf_level) {
+            (None, 0) => self.check_leaf(
+                &mut cursor,
+                authorization.object_offset,
+                authorization.physical_start,
+                required_writable,
+            )?,
+            (Some(backing), 1) => {
+                self.check_large_leaf_mutation(plan.page(), leaf_mutation, leaf)?;
+                self.check_large_run(
+                    backing,
+                    &mut cursor,
+                    authorization.object_offset,
+                    authorization.physical_start,
+                    required_writable,
+                )?;
+            }
+            _ => return Err(OwnedPageTableJournalError::UnauthorizedLeaf),
+        }
 
         let ancestor_mutations = &plan.mutations()[..plan.mutations().len() - 1];
         let mut assertion_index = 0;
@@ -718,7 +747,7 @@ where
         let mut new_table_index = 0;
         let mut current = TableReference::Committed(self.root);
         let mut current_address = self.root.physical_start();
-        for level_index in (1..=3).rev() {
+        for level_index in (leaf_level + 1..=3).rev() {
             let page_index = plan.page().index(level_index);
             let assertion_matches = plan.assertions().get(assertion_index).is_some_and(|entry| {
                 entry.table().address() == current_address && entry.index() == page_index
@@ -799,9 +828,9 @@ where
         }
 
         if leaf_mutation.table().address() != current_address
-            || leaf_mutation.index() != plan.page().index(0)
+            || leaf_mutation.index() != plan.page().index(leaf_level)
             || (leaf_mutation.expected() | leaf_mutation.replacement()) & super::GLOBAL != 0
-            || self.table_level(current)? != TableLevel::Pt
+            || self.table_level(current)? != level_for_index(leaf_level)
         {
             return Err(OwnedPageTableJournalError::InvalidPlan);
         }

@@ -127,9 +127,12 @@ impl<const RANGE_CAPACITY: usize, const ROLE_CAPACITY: usize>
     FrameRoleManager<RANGE_CAPACITY, ROLE_CAPACITY>
 {
     /// What decommits have done to large runs so far.
-    #[allow(
-        dead_code,
-        reason = "DW2 M10 step 1: used from step 2, by the step report"
+    #[cfg_attr(
+        not(all(deepwyrm_integrated, target_os = "none", target_arch = "x86_64")),
+        allow(
+            dead_code,
+            reason = "the live release step, which reports it, is its only caller outside tests"
+        )
     )]
     pub(crate) const fn large_counts(&self) -> LargeCounts {
         self.large
@@ -337,10 +340,6 @@ impl<const RANGE_CAPACITY: usize, const ROLE_CAPACITY: usize>
     /// if one does: its physical start and its first object page (for the
     /// journal's authorisation and the serve, DW2 §18.2). `None` for an
     /// absent page and a single page.
-    #[allow(
-        dead_code,
-        reason = "DW2 M10 step 1: used from step 2, by the journal's large plan"
-    )]
     pub(crate) fn large_run_at(
         &self,
         backing: BackingIdentity,

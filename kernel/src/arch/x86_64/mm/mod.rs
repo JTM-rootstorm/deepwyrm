@@ -96,6 +96,14 @@ const PERMITTED_ENTRY_FLAGS: u64 = PRESENT
     | SOFTWARE_HIGH
     | NO_EXECUTE;
 
+/// Bytes one large user leaf maps: a page directory entry's span, 2 MiB
+/// (DW2 §18.1 decision 3).
+pub(crate) const LARGE_PAGE_SIZE: u64 = 512 * PAGE_SIZE;
+/// Bits 12 to 20 of a large leaf: its PAT bit (12) and the address bits
+/// below 2 MiB. Zero in every large leaf this kernel writes or accepts, so
+/// a large leaf is write-back and its frame 2 MiB-aligned.
+const LARGE_LOW_BITS: u64 = (LARGE_PAGE_SIZE - 1) & !(PAGE_SIZE - 1);
+
 /// A checked physical base-page address. It is never dereferenced directly.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[repr(transparent)]
@@ -381,6 +389,9 @@ pub struct MutationPlan {
     mutation_count: usize,
     new_tables: [FrameAddress; MAX_NEW_TABLES],
     new_table_count: usize,
+    /// The level of the table its leaf mutation is in: 0, a page table's
+    /// 4 KiB leaf; 1, a page directory's large leaf (DW2 §18.2).
+    leaf_level: usize,
 }
 
 impl MutationPlan {
@@ -402,6 +413,12 @@ impl MutationPlan {
     pub fn assertions(&self) -> &[EntryAssertion] {
         &self.assertions[..self.assertion_count]
     }
+    /// The level of the table holding the leaf: 0 for a 4 KiB leaf in a
+    /// page table, 1 for a large leaf in a page directory (DW2 §18.2). Its
+    /// path has `3 - leaf_level` ancestor entries.
+    pub const fn leaf_level(&self) -> usize {
+        self.leaf_level
+    }
 
     fn empty(root: FrameAddress, page: VirtualPage) -> Self {
         Self {
@@ -414,6 +431,7 @@ impl MutationPlan {
             mutation_count: 0,
             new_tables: [EMPTY_FRAME; MAX_NEW_TABLES],
             new_table_count: 0,
+            leaf_level: 0,
         }
     }
 
@@ -925,6 +943,372 @@ impl PageTableRoot {
         decode_leaf(old, user, self.physical_limit())?;
         Ok((current, old))
     }
+
+    /// Maps the 2 MiB slot at `page` with one large leaf of the frames
+    /// `[physical_start, physical_start + 2 MiB)` (DW2 §18.2). The slot's
+    /// page-directory entry must be 0; at most two tables (a PDPT and a PD)
+    /// are built, from `candidate_tables`. Only a user, non-executable,
+    /// write-back leaf in the user half is written (I1, I7), at a 2 MiB
+    /// `page` of a 2 MiB-aligned run; no table on the path may lie inside
+    /// the run. As `map_page`, candidates are consumed only by a successful
+    /// commit. The plan's leaf level is 1, and the journal authorises it
+    /// against the object's large run (`authorize_large_leaf`).
+    #[allow(
+        dead_code,
+        reason = "DW2 M10 step 2: used from step 3, by the large serve; host tests map with it now"
+    )]
+    pub fn map_large_page<A: PageTableTransaction>(
+        &self,
+        access: &mut A,
+        page: VirtualPage,
+        physical_start: u64,
+        permissions: MappingPermissions,
+        candidate_tables: &[u64],
+    ) -> Result<(), MapError<A::Error>> {
+        validate_large_mapping(page, permissions).map_err(policy_error)?;
+        let physical_limit = self.physical_limit();
+        let data = large_frame(physical_start, physical_limit).ok_or(MapError::InvalidPath)?;
+        let inside_data = |frame: FrameAddress| {
+            frame.address() >= data.address() && frame.address() - data.address() < LARGE_PAGE_SIZE
+        };
+        if inside_data(self.frame) || candidate_tables.len() > MAX_NEW_TABLES - 1 {
+            return Err(MapError::InvalidPath);
+        }
+        let mut candidates = [EMPTY_FRAME; MAX_NEW_TABLES - 1];
+        for (index, address) in candidate_tables.iter().copied().enumerate() {
+            let frame =
+                FrameAddress::new(address, physical_limit).map_err(|_| MapError::InvalidPath)?;
+            if frame == self.frame || inside_data(frame) || candidates[..index].contains(&frame) {
+                return Err(MapError::InvalidPath);
+            }
+            candidates[index] = frame;
+        }
+
+        let mut plan = MutationPlan::empty(self.frame, page);
+        plan.leaf_level = 1;
+        let mut current = self.frame;
+        let mut current_is_new = false;
+        let mut traversed = [EMPTY_FRAME; 3];
+        traversed[0] = self.frame;
+        let mut candidate_index = 0;
+        // The PML4 and PDPT entries: as `map_page`'s first two levels.
+        for (depth, level) in (2..=3).rev().enumerate() {
+            let traversed_count = depth + 1;
+            let index = page.index(level);
+            let old = if current_is_new {
+                0
+            } else {
+                access
+                    .read_entry(current, index)
+                    .map_err(MapError::Access)?
+            };
+            let child_is_new = old == 0;
+            let child = if child_is_new {
+                let child = *candidates
+                    .get(candidate_index)
+                    .filter(|frame| **frame != EMPTY_FRAME)
+                    .ok_or(MapError::InsufficientTableFrames)?;
+                if traversed[..traversed_count].contains(&child) {
+                    return Err(MapError::InvalidPath);
+                }
+                candidate_index += 1;
+                plan.push_new_table(child);
+                plan.push_mutation(EntryMutation {
+                    table: current,
+                    index,
+                    expected: 0,
+                    compare_mask: u64::MAX,
+                    replacement: intermediate_entry(child, true),
+                    preserve_mask: 0,
+                });
+                child
+            } else {
+                // A large leaf above the page directory (a PS entry here)
+                // is refused by the decode (I7).
+                let (child, ancestor_user) = decode_intermediate_any(old, physical_limit)
+                    .map_err(|_| MapError::ParentConflict)?;
+                if inside_data(child)
+                    || traversed[..traversed_count].contains(&child)
+                    || candidates[..candidate_tables.len()].contains(&child)
+                {
+                    return Err(MapError::InvalidPath);
+                }
+                if !ancestor_user {
+                    plan.push_mutation(EntryMutation {
+                        table: current,
+                        index,
+                        expected: old,
+                        compare_mask: !ACCESSED,
+                        replacement: (old & !ACCESSED) | USER,
+                        preserve_mask: ACCESSED,
+                    });
+                } else {
+                    plan.push_assertion(EntryAssertion {
+                        table: current,
+                        index,
+                        expected: old,
+                        compare_mask: !ACCESSED,
+                    });
+                }
+                child
+            };
+            traversed[traversed_count] = child;
+            current = child;
+            current_is_new = child_is_new;
+        }
+
+        let leaf_index = page.index(1);
+        let old = if current_is_new {
+            0
+        } else {
+            access
+                .read_entry(current, leaf_index)
+                .map_err(MapError::Access)?
+        };
+        if old != 0 {
+            return Err(MapError::ExistingMapping);
+        }
+        plan.push_mutation(EntryMutation {
+            table: current,
+            index: leaf_index,
+            expected: 0,
+            compare_mask: u64::MAX,
+            replacement: leaf_entry_large(data, permissions),
+            preserve_mask: 0,
+        });
+        plan.leaf_data = Some(data);
+        commit(access, &plan)
+    }
+
+    /// Clears the large leaf of the 2 MiB slot at `page` (DW2 §18.1
+    /// decision 4) after rewalking from this root, and returns its frame.
+    /// The plan's leaf level is 1, its replacement 0; the journal
+    /// authorises it against the object's large run, and its invalidation
+    /// is the slot's base page, which drops the whole 2 MiB translation.
+    /// Needs no table and no frame (I6). Refused for a kernel-half page
+    /// (I7), a page that is not a slot's base, a missing path and an entry
+    /// that is not a large leaf.
+    pub fn clear_large_page<A: PageTableTransaction>(
+        &self,
+        access: &mut A,
+        page: VirtualPage,
+    ) -> Result<FrameAddress, MapError<A::Error>> {
+        validate_page_half(page)?;
+        if !page.is_user_half() {
+            return Err(MapError::UserKernelSplit);
+        }
+        if !page.address().is_multiple_of(LARGE_PAGE_SIZE) {
+            return Err(MapError::InvalidPath);
+        }
+        let mut plan = MutationPlan::empty(self.frame, page);
+        plan.leaf_level = 1;
+        let directory = self.walk_directory(access, page, Some(&mut plan))?;
+        let old = access
+            .read_entry(directory, page.index(1))
+            .map_err(MapError::Access)?;
+        if old == 0 {
+            return Err(MapError::MissingMapping);
+        }
+        let frame =
+            decode_large_leaf(old, self.physical_limit()).map_err(|()| MapError::InvalidPath)?;
+        plan.push_mutation(EntryMutation {
+            table: directory,
+            index: page.index(1),
+            expected: old,
+            compare_mask: !(ACCESSED | DIRTY),
+            replacement: 0,
+            preserve_mask: 0,
+        });
+        plan.leaf_data = Some(frame);
+        commit(access, &plan)?;
+        Ok(frame)
+    }
+
+    /// The large leaf mapping `page`'s 2 MiB slot, with its entry, or
+    /// `None` when the slot's page-directory entry, or a table above it, is
+    /// empty, or that entry names a page table (DW2 §18.2). Writes nothing.
+    /// A kernel-half page has no user large leaf and is `None` without a
+    /// read (I7: the kernel half's large pages are not user leaves). A PS
+    /// entry in the PML4 or a PDPT, or a PS entry in the page directory
+    /// that is not a valid user large leaf, is `InvalidPath`.
+    pub fn large_leaf_at<A: PageTableTransaction>(
+        &self,
+        access: &mut A,
+        page: VirtualPage,
+    ) -> Result<Option<(FrameAddress, u64)>, MapError<A::Error>> {
+        validate_page_half(page)?;
+        if !page.is_user_half() {
+            return Ok(None);
+        }
+        let mut current = self.frame;
+        for level in (2..=3).rev() {
+            let entry = access
+                .read_entry(current, page.index(level))
+                .map_err(MapError::Access)?;
+            if entry == 0 {
+                return Ok(None);
+            }
+            let child = decode_intermediate(entry, true, self.physical_limit())
+                .map_err(|_| MapError::InvalidPath)?;
+            if child == current || child == self.frame {
+                return Err(MapError::InvalidPath);
+            }
+            current = child;
+        }
+        let entry = access
+            .read_entry(current, page.index(1))
+            .map_err(MapError::Access)?;
+        if entry & HUGE == 0 {
+            return Ok(None);
+        }
+        decode_large_leaf(entry, self.physical_limit())
+            .map(|frame| Some((frame, entry)))
+            .map_err(|()| MapError::InvalidPath)
+    }
+
+    /// How many tables `map_large_page` at `page` would build: the PDPT
+    /// and PD levels below the first empty entry on its path, 0 to 2 (DW2
+    /// §18.2).
+    #[allow(
+        dead_code,
+        reason = "DW2 M10 step 2: used from step 3, by the large serve's admission"
+    )]
+    pub fn missing_tables_large<A: PageTableTransaction>(
+        &self,
+        access: &mut A,
+        page: VirtualPage,
+    ) -> Result<usize, MapError<A::Error>> {
+        validate_page_half(page)?;
+        if !page.is_user_half() {
+            return Err(MapError::UserKernelSplit);
+        }
+        let mut current = self.frame;
+        for (depth, level) in (2..=3).rev().enumerate() {
+            let entry = access
+                .read_entry(current, page.index(level))
+                .map_err(MapError::Access)?;
+            if entry == 0 {
+                return Ok(2 - depth);
+            }
+            current = decode_intermediate(entry, true, self.physical_limit())
+                .map_err(|_| MapError::InvalidPath)?;
+        }
+        Ok(0)
+    }
+
+    /// Walks the PML4 and PDPT entries above `page`'s slot to its page
+    /// directory, as `walk_leaf` walks to a page table, asserting each
+    /// entry in `plan` when one is given.
+    fn walk_directory<A: PageTableTransaction>(
+        &self,
+        access: &mut A,
+        page: VirtualPage,
+        mut plan: Option<&mut MutationPlan>,
+    ) -> Result<FrameAddress, MapError<A::Error>> {
+        let mut current = self.frame;
+        let mut traversed = [EMPTY_FRAME; 3];
+        traversed[0] = current;
+        for (depth, level) in (2..=3).rev().enumerate() {
+            let old = access
+                .read_entry(current, page.index(level))
+                .map_err(MapError::Access)?;
+            if old == 0 {
+                return Err(MapError::MissingMapping);
+            }
+            let child = decode_intermediate(old, true, self.physical_limit())
+                .map_err(|_| MapError::InvalidPath)?;
+            if traversed[..=depth].contains(&child) {
+                return Err(MapError::InvalidPath);
+            }
+            if let Some(plan) = plan.as_deref_mut() {
+                plan.push_assertion(EntryAssertion {
+                    table: current,
+                    index: page.index(level),
+                    expected: old,
+                    compare_mask: !ACCESSED,
+                });
+            }
+            traversed[depth + 1] = child;
+            current = child;
+        }
+        Ok(current)
+    }
+}
+
+/// The policy of a large leaf (I1, I7): `validate_mapping`'s, and a user,
+/// non-executable, write-back mapping in the user half. An executable large
+/// leaf is refused because demoting one is the iTLB-multihit class (DW2
+/// §18.1 decision 2); an uncached one because its PAT bit moves to bit 12.
+fn validate_large_mapping(
+    page: VirtualPage,
+    permissions: MappingPermissions,
+) -> Result<(), PolicyError> {
+    validate_mapping(page, permissions)?;
+    if !permissions.user || !page.is_user_half() {
+        return Err(PolicyError::UserKernelSplit);
+    }
+    if permissions.executable
+        || permissions.uncached
+        || !page.address().is_multiple_of(LARGE_PAGE_SIZE)
+    {
+        return Err(PolicyError::UnsupportedPermission);
+    }
+    Ok(())
+}
+
+/// `physical_start` as the frame of a large leaf: nonzero, 2 MiB-aligned,
+/// and its whole 2 MiB below `limit`.
+fn large_frame(physical_start: u64, limit: PhysicalAddressLimit) -> Option<FrameAddress> {
+    let end = physical_start.checked_add(LARGE_PAGE_SIZE)?;
+    if !physical_start.is_multiple_of(LARGE_PAGE_SIZE) || end > limit.exclusive() {
+        return None;
+    }
+    FrameAddress::new(physical_start, limit).ok()
+}
+
+/// The large leaf `map_large_page` writes for `frame` with `permissions`,
+/// which `validate_large_mapping` has accepted: `leaf_entry`'s bits with
+/// PS. PAT (bit 12) stays clear.
+fn leaf_entry_large(frame: FrameAddress, permissions: MappingPermissions) -> u64 {
+    leaf_entry(frame, permissions) | HUGE
+}
+
+/// The 4 KiB frame a large user leaf `entry` maps at `page` (DW2 §18.2):
+/// the run's base, from `decode_large_leaf`, plus `page`'s offset in its
+/// 2 MiB slot. The user walk's step at a page-directory large leaf.
+#[cfg_attr(
+    not(all(target_os = "none", target_arch = "x86_64")),
+    allow(
+        dead_code,
+        reason = "the live user walk is its only caller outside tests"
+    )
+)]
+fn large_leaf_page_frame(
+    entry: u64,
+    page: VirtualPage,
+    limit: PhysicalAddressLimit,
+) -> Result<FrameAddress, ()> {
+    let base = decode_large_leaf(entry, limit)?;
+    // Below 2 MiB, inside the run `decode_large_leaf` checked.
+    let offset = page.address() & (LARGE_PAGE_SIZE - 1);
+    Ok(FrameAddress(base.address() + offset))
+}
+
+/// The frame of a large user leaf (DW2 §18.2, I7): a page-directory entry
+/// that is present, PS, user, no-execute, neither global nor write-through
+/// nor uncached, with bits 12 to 20 (PAT and the address below 2 MiB)
+/// zero, only the bits `validate_entry_bits` permits, and its whole 2 MiB
+/// below `limit`. Any other entry is refused. The caller has read it from
+/// a page directory of the user half; nothing here knows the level.
+fn decode_large_leaf(entry: u64, limit: PhysicalAddressLimit) -> Result<FrameAddress, ()> {
+    validate_entry_bits(entry, limit)?;
+    let required = PRESENT | HUGE | USER | NO_EXECUTE;
+    if entry & required != required
+        || entry & (GLOBAL | WRITE_THROUGH | CACHE_DISABLE | LARGE_LOW_BITS) != 0
+    {
+        return Err(());
+    }
+    large_frame(entry & address_mask(limit), limit).ok_or(())
 }
 
 fn commit<A: PageTableTransaction>(

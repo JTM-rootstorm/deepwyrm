@@ -432,6 +432,7 @@ impl Fixture {
             match found {
                 Ok(TouchedLeaf::Found(place)) => (Ok(0), Some(publisher.write_touched_leaf(place))),
                 Ok(TouchedLeaf::MissingTables(tables)) => (Ok(tables), None),
+                Ok(TouchedLeaf::Large { .. }) => unreachable!("this model has no large leaf"),
                 Err(error) => (Err(error), None),
             }
         })
@@ -475,7 +476,7 @@ impl Fixture {
                     match found {
                         Ok(TouchedLeaf::MissingTables(tables)) => (Ok(tables), None),
                         Err(error) => (Err(error), None),
-                        Ok(TouchedLeaf::Found(_)) => unreachable!(),
+                        Ok(TouchedLeaf::Found(_) | TouchedLeaf::Large { .. }) => unreachable!(),
                     }
                 }
             }
@@ -1255,6 +1256,7 @@ fn touch_through_writer(fixture: &mut Fixture, address: u64, pins: &Pins) -> Tou
         match writer.find_touched_leaf(&mapping, address) {
             Ok(TouchedLeaf::Found(place)) => (Ok(0), Some(writer.write_touched_leaf(place))),
             Ok(TouchedLeaf::MissingTables(tables)) => (Ok(tables), None),
+            Ok(TouchedLeaf::Large { .. }) => unreachable!("this model has no large leaf"),
             Err(error) => (Err(error), None),
         }
     })

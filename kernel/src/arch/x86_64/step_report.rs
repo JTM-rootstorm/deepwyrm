@@ -28,6 +28,7 @@
 
 use core::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
 
+mod large;
 mod pressure;
 
 /// A call in steps.
@@ -417,6 +418,8 @@ pub(crate) struct StepTally<const CPUS: usize> {
     /// Per CPU, its syscall and its longest hold of T outside a step (DW2
     /// §16.6).
     t_longest: pressure::LongestHold<CPUS>,
+    /// The M10 counts: 2 MiB serves, large leaves and splits (DW2 §18.2).
+    large: large::LargeTally,
 }
 
 /// The fields of [`StepTally::backing_allocated`]'s packed record. 24 bits
@@ -511,6 +514,7 @@ impl<const CPUS: usize> StepTally<CPUS> {
             safe_point_call: [const { AtomicU8::new(0) }; CPUS],
             pool: pressure::PoolTally::new(),
             t_longest: pressure::LongestHold::new(),
+            large: large::LargeTally::new(),
         }
     }
 
@@ -867,6 +871,18 @@ impl<const CPUS: usize> StepTally<CPUS> {
         self.pool.refused(opened, waited, expired);
     }
 
+    /// A published journal cleared `count` large leaves (DW2 §18.2): see
+    /// [`large::LargeTally::cleared`].
+    pub(crate) fn large_leaves_cleared(&self, count: u64) {
+        self.large.cleared(count);
+    }
+
+    /// The role manager's split counts now (DW2 §18.2): see
+    /// [`large::LargeTally::split_counted`].
+    pub(crate) fn large_split_counted(&self, counts: crate::memory::frame_roles::LargeCounts) {
+        self.large.split_counted(counts);
+    }
+
     /// A commit step began at `began`, admitted from `admit_began` to
     /// `admit_ended`, took and zeroed its frames until `taken`, and ended at
     /// `ended` (ticks): its admission, its take, and the rest (before the
@@ -1082,7 +1098,7 @@ impl<const CPUS: usize> StepTally<CPUS> {
 
     /// Writes the whole report's line bodies in order: the step lines, the
     /// finalization lines, the measurement's lines, the admission waits,
-    /// the usage check if it was recorded, then the closing lines, whose values `closing` reads
+    /// the usage check if it was recorded, the M10 lines (DW2 §18.2), then the closing lines, whose values `closing` reads
     /// only once every line before them is written (see
     /// [`write_closing_lines`]).
     pub(crate) fn write_report(
@@ -1100,6 +1116,7 @@ impl<const CPUS: usize> StepTally<CPUS> {
         self.t_longest
             .write_line(|ticks| ticks_to_us(ticks, tsc_hz), &mut line);
         self.write_usage_line(&mut line);
+        self.large.write_lines(&mut line);
         let (timer_arm, records_dropped) = closing();
         write_closing_lines(timer_arm, records_dropped, line);
     }
@@ -1876,6 +1893,19 @@ mod live {
         TALLY.usage_checked(groups, mismatches);
     }
 
+    /// A published journal cleared `count` large leaves (see
+    /// [`StepTally::large_leaves_cleared`]).
+    pub(crate) fn large_leaves_cleared(count: u64) {
+        TALLY.large_leaves_cleared(count);
+    }
+
+    /// The role manager's split counts after a release step (see
+    /// [`StepTally::large_split_counted`]).
+    #[cfg(deepwyrm_integrated)]
+    pub(crate) fn large_split_counted(counts: crate::memory::frame_roles::LargeCounts) {
+        TALLY.large_split_counted(counts);
+    }
+
     /// A commit step's five [`ticks`] stamps (see
     /// [`StepTally::commit_step`]).
     pub(crate) fn commit_step(
@@ -1917,19 +1947,19 @@ mod live {
     }
 }
 
-#[cfg(all(deepwyrm_integrated, target_os = "none", target_arch = "x86_64"))]
-pub(crate) use live::pool_refused;
 #[cfg(all(target_os = "none", target_arch = "x86_64"))]
 pub(crate) use live::{
     admission_waited, after_safe_point, allow_teardown_step, at_safe_point, backing_allocated,
     backing_made, call_ended, commit_step, fast_served_shared, fast_stamped, fault_ahead,
     fault_ahead_began, fault_entered, fault_pass, fault_pass_began, fault_pass_fast,
     fault_returned, fault_stamped, fault_untimed, fill_in_served, finalize_hold_ended,
-    finalize_queued, finalize_stepped, finalize_waited, now, owed, owed_wake, p_lock_released,
-    parked_call_ended, report, set_drain_source, set_syscall_source, step_began, streams_changed,
-    t_lock_released, t_lock_served, take_teardown_step, ticks, timed, timed_nested, usage_checked,
-    window_declined, windows_changed,
+    finalize_queued, finalize_stepped, finalize_waited, large_leaves_cleared, now, owed, owed_wake,
+    p_lock_released, parked_call_ended, report, set_drain_source, set_syscall_source, step_began,
+    streams_changed, t_lock_released, t_lock_served, take_teardown_step, ticks, timed,
+    timed_nested, usage_checked, window_declined, windows_changed,
 };
+#[cfg(all(deepwyrm_integrated, target_os = "none", target_arch = "x86_64"))]
+pub(crate) use live::{large_split_counted, pool_refused};
 
 #[cfg(test)]
 mod tests {
@@ -2911,8 +2941,8 @@ mod tests {
         tally.t_lock_released(1, DrainSource::Gate, 3_000);
         let (out, before_closing) = report(&tally);
         // Every line before the closing lines is written by then.
-        assert_eq!(before_closing, 9 + 6 + 14 + 1 + 2);
-        assert_eq!(out.len(), 9 + 6 + 14 + 1 + 2 + 2);
+        assert_eq!(before_closing, 9 + 6 + 14 + 1 + 2 + 2);
+        assert_eq!(out.len(), 9 + 6 + 14 + 1 + 2 + 2 + 2);
         assert_eq!(out[8], "backing-alloc-longest-us=0 runs=0 pages=0");
         assert_eq!(out[14], "owed-wakes=0 unsent=0 queue=0 retirement=0");
         assert!(out[15].starts_with("faults served="));
@@ -2936,8 +2966,14 @@ mod tests {
         assert_eq!(out[30], "pressure waits=0 expired=0 episodes=0");
         // The T hold above was outside any step and any syscall.
         assert_eq!(out[31], "t-longest call=0 us=2");
+        // The M10 lines (DW2 §18.2), after the usage check's place.
         assert_eq!(
-            out[32..],
+            out[32],
+            "fault-large served=0 mapped=0 cleared=0 split=0 split-skipped=0"
+        );
+        assert!(out[33].starts_with("fault-large-fallback "));
+        assert_eq!(
+            out[34..],
             ["timer-arm retries=2 deferred=3", "records-dropped=0"]
         );
         assert!(!out.iter().any(|line| line.starts_with("usage-check")));
@@ -2962,8 +2998,10 @@ mod tests {
         assert!(out[29].starts_with("pressure "));
         assert!(out[30].starts_with("t-longest "));
         assert_eq!(out[31], "usage-check groups=1 mismatches=0");
+        assert!(out[32].starts_with("fault-large "));
+        assert!(out[33].starts_with("fault-large-fallback "));
         assert_eq!(
-            out[32..],
+            out[34..],
             ["timer-arm retries=2 deferred=3", "records-dropped=0"]
         );
     }
@@ -2976,7 +3014,7 @@ mod tests {
         let tally = StepTally::<2>::new();
         tally.usage_checked(0, 0);
         let (out, before_closing) = report(&tally);
-        assert_eq!(before_closing, 9 + 6 + 13 + 1 + 2 + 1);
+        assert_eq!(before_closing, 9 + 6 + 13 + 1 + 2 + 1 + 2);
         assert_eq!(
             out[27],
             "commit-steps count=0 admit-us=0 take-us=0 rest-us=0"
@@ -2986,7 +3024,7 @@ mod tests {
         assert_eq!(out[30], "t-longest call=0 us=0");
         assert_eq!(out[31], "usage-check groups=0 mismatches=0");
         assert_eq!(
-            out[32..],
+            out[34..],
             ["timer-arm retries=2 deferred=3", "records-dropped=0"]
         );
 
