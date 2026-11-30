@@ -1346,6 +1346,9 @@ pub(crate) const fn object_info_required_size(topic: u32) -> Option<u64> {
         deepwyrm_abi::DW_OBJECT_INFO_TASK_GROUP_MEMORY_V1 => {
             Some(deepwyrm_abi::DW_TASK_GROUP_MEMORY_INFO_V1_SIZE as u64)
         }
+        deepwyrm_abi::DW_OBJECT_INFO_TASK_GROUP_PRESSURE_V1 => {
+            Some(deepwyrm_abi::DW_TASK_GROUP_PRESSURE_INFO_V1_SIZE as u64)
+        }
         _ => None,
     }
 }
@@ -9117,6 +9120,11 @@ pub(crate) fn thread_start_with_access<
 mod tests;
 
 pub(crate) trait MemoryObjectBackingAccess {
+    /// The frames the machine has to give (DW2 §16.2 decision 10): an
+    /// on-demand create of more pages than this is refused with
+    /// `NO_MEMORY`, before any admission.
+    fn usable_frames(&self) -> u64;
+
     fn allocate_zeroed_backing(
         &mut self,
         page_count: u64,
@@ -9149,6 +9157,7 @@ pub(crate) trait MemoryObjectBackingAccess {
 pub(crate) struct DeferredMemoryObjectAccess {
     output: crate::memory::usercopy::DeferredUserOutput,
     page_count: u64,
+    usable_frames: u64,
     backing: Option<Result<crate::memory::frame_roles::ObjectBackingGrant, DwStatus>>,
     returned: Option<crate::memory::frame_roles::ObjectBackingGrant>,
 }
@@ -9160,14 +9169,17 @@ pub(crate) struct DeferredMemoryObjectAccess {
 impl DeferredMemoryObjectAccess {
     /// `backing` is the early allocation of `page_count` pages, or `None` if
     /// none was attempted because the adapter cannot reach its allocation.
+    /// `usable_frames` is the allocator's figure, read under P.
     pub(crate) fn new(
         output: crate::memory::usercopy::DeferredUserOutput,
         page_count: u64,
         backing: Option<Result<crate::memory::frame_roles::ObjectBackingGrant, DwStatus>>,
+        usable_frames: u64,
     ) -> Self {
         Self {
             output,
             page_count,
+            usable_frames,
             backing,
             returned: None,
         }
@@ -9224,6 +9236,10 @@ impl OwnedUserOutputAccess for DeferredMemoryObjectAccess {
 }
 
 impl MemoryObjectBackingAccess for DeferredMemoryObjectAccess {
+    fn usable_frames(&self) -> u64 {
+        self.usable_frames
+    }
+
     fn allocate_zeroed_backing(
         &mut self,
         page_count: u64,
@@ -9373,6 +9389,13 @@ pub(crate) fn memory_object_create_owned<
         Err(_) => return DW_STATUS_BAD_ADDRESS,
     };
     let page_count = byte_len / u64::from(DW_BASE_PAGE_SIZE);
+    // The heuristic overcommit check (DW2 §16.2 decision 10): an on-demand
+    // object larger than every frame the machine has could never be
+    // touched whole, and is refused before any admission.
+    if on_demand && page_count > access.usable_frames() {
+        access.discard_owned_output(output);
+        return deepwyrm_abi::DW_STATUS_NO_MEMORY;
+    }
     // An on-demand object starts as its index root: one page (DW2 M6 §8.4).
     let charged_pages = if on_demand { 1 } else { page_count };
     let charge = match admit_memory_object(registry, tasks, current_process, charged_pages) {

@@ -181,6 +181,12 @@ value = 0x00010002
 doc = "Typed object_get_info topic for a TaskGroup's MEMORY_PAGES limit, usage and headroom; free frames only on the root TaskGroup."
 
 [[constant]]
+name = "DW_OBJECT_INFO_TASK_GROUP_PRESSURE_V1"
+type = "u32"
+value = 0x00010003
+doc = "Typed object_get_info topic for a TaskGroup's pool refusals: first touches refused by this group as a pool, not as the toucher's own limit, or, on the root TaskGroup, for want of a free frame."
+
+[[constant]]
 name = "DW_OBJECT_INFO_MEMORY_OBJECT_V1"
 type = "u32"
 value = 0x00020001
@@ -496,6 +502,16 @@ field6 = "free_pages|u64|Free physical frames, on the root TaskGroup only; zero 
 field7 = "reserved|u64|Reserved; must be zero."
 
 [[record]]
+name = "DwTaskGroupPressureInfoV1"
+doc = "A TaskGroup's pool refusals (DW2 M9): first touches it refused as a pool, which wait by faulting again for at most a grace from the start of their episode, and on the root TaskGroup touches that found no free frame. An episode opens at a refusal when none is open and ends when refusals stop for longer than a quiet gap. A snapshot."
+field0 = "size|u32|Byte size of this structure."
+field1 = "version|u32|Structure version; set to one."
+field2 = "refusals|u64|Pool refusals at this group since it was created."
+field3 = "waiting_ns|u64|Age of the open episode in nanoseconds, at least one while one is open; zero when none is open."
+field4 = "expired|u64|Pool refusals past the grace, which ended the touching Process."
+field5 = "reserved|u64|Reserved; must be zero."
+
+[[record]]
 name = "DwInterruptInfoV1"
 doc = "Read-only Interrupt source, lifecycle, parent-resource, and bounded pending-state information."
 field0 = "size|u32|Fixed byte size; must equal DW_INTERRUPT_INFO_V1_SIZE."
@@ -625,6 +641,13 @@ accepted_objects = "TASK_GROUP"
 result = "DwTaskGroupMemoryInfoV1"
 incompatible_status = "WRONG_OBJECT_TYPE"
 doc = "Reports a TaskGroup's memory budget (DW2 M5). System-wide free frames are reported only through the root TaskGroup."
+
+[[object_info]]
+topic = "DW_OBJECT_INFO_TASK_GROUP_PRESSURE_V1"
+accepted_objects = "TASK_GROUP"
+result = "DwTaskGroupPressureInfoV1"
+incompatible_status = "WRONG_OBJECT_TYPE"
+doc = "Reports a TaskGroup's pool refusals (DW2 M9), which a policy service reads to pick a job to end."
 
 [[object_info]]
 topic = "DW_OBJECT_INFO_MEMORY_OBJECT_V1"
@@ -806,7 +829,7 @@ arg0 = "fs_base|u64|in|NONE|NONE"
 name = "memory_object_create"
 number = 0x00020001
 phase = "DW0-C"
-doc = "Create a zero-filled page-backed MemoryObject with an immutable size. Zero, unaligned, or overflowing byte_len and unknown flags are INVALID_ARGUMENT; with DW_MEMORY_OBJECT_CREATE_FLAG_ON_DEMAND, byte_len above 2^36 pages is INVALID_ARGUMENT; inaccessible output storage is BAD_ADDRESS; backing exhaustion is NO_MEMORY. Requested rights must be nonzero, known, and object-compatible, and failure publishes no handle."
+doc = "Create a zero-filled page-backed MemoryObject with an immutable size. Zero, unaligned, or overflowing byte_len and unknown flags are INVALID_ARGUMENT; with DW_MEMORY_OBJECT_CREATE_FLAG_ON_DEMAND, byte_len above 2^36 pages is INVALID_ARGUMENT; inaccessible output storage is BAD_ADDRESS; a create that finds no frames for its backing is NO_RESOURCES and may pass later, once owed finalization frees frames; NO_MEMORY is only an on-demand byte_len of more pages than the machine has usable frames, which never passes later. Requested rights must be nonzero, known, and object-compatible, and failure publishes no handle."
 arg0 = "byte_len|DwSize|in|NONE|NONE"
 arg1 = "flags|DwMemoryObjectCreateFlags|in|NONE|NONE"
 arg2 = "requested_rights|DwRights|in|NONE|NONE"

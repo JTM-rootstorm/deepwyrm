@@ -28,6 +28,8 @@
 
 use core::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
 
+mod pressure;
+
 /// A call in steps.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum StepCall {
@@ -108,9 +110,11 @@ pub(crate) enum FaultPass {
     Retry = 3,
     Unserved = 4,
     Exhausted = 5,
+    /// A pool refused the touch and it waits (DW2 §16.5).
+    Waiting = 6,
 }
 
-const FAULT_PASSES: usize = 6;
+const FAULT_PASSES: usize = 7;
 
 /// A call that met a refusal owed work could admit and took the owed step
 /// instead of returning it (DW2 §13.12 part b), for the `admission-waits`
@@ -408,6 +412,11 @@ pub(crate) struct StepTally<const CPUS: usize> {
     /// its index plus one; zero for none (DW2 §15.8). Written only on its
     /// own CPU.
     safe_point_call: [AtomicU8; CPUS],
+    /// The fault gate's pool refusals (DW2 §16.6).
+    pool: pressure::PoolTally,
+    /// Per CPU, its syscall and its longest hold of T outside a step (DW2
+    /// §16.6).
+    t_longest: pressure::LongestHold<CPUS>,
 }
 
 /// The fields of [`StepTally::backing_allocated`]'s packed record. 24 bits
@@ -500,6 +509,8 @@ impl<const CPUS: usize> StepTally<CPUS> {
             p_held_pending: [const { [const { AtomicU64::new(0) }; P_HELD_FIGURES] }; CPUS],
             p_held: [const { [const { AtomicU64::new(0) }; P_HELD_FIGURES] }; P_HELD_BUCKETS],
             safe_point_call: [const { AtomicU8::new(0) }; CPUS],
+            pool: pressure::PoolTally::new(),
+            t_longest: pressure::LongestHold::new(),
         }
     }
 
@@ -806,7 +817,8 @@ impl<const CPUS: usize> StepTally<CPUS> {
     /// neither they were held outside any call, and are filed here under
     /// `source`, whether or not the service was stamped.
     pub(crate) fn t_lock_released(&self, cpu: usize, source: DrainSource, released: u64) {
-        if !self.timing(cpu) && !self.in_safe_point(cpu) {
+        let outside_steps = !self.timing(cpu) && !self.in_safe_point(cpu);
+        if outside_steps {
             self.p_held_filed(cpu, CALLS + source as usize);
         }
         let (Some(slot), Some(wait), Some(figures)) = (
@@ -838,6 +850,21 @@ impl<const CPUS: usize> StepTally<CPUS> {
         }
         held_sum.fetch_add(held, Ordering::Relaxed);
         held_longest.fetch_max(held, Ordering::Relaxed);
+        if outside_steps {
+            self.t_longest.released(cpu, held);
+        }
+    }
+
+    /// `cpu` is now in syscall `number`, or outside any (0), for the
+    /// `t-longest` line (DW2 §16.6).
+    pub(crate) fn syscall_entered(&self, cpu: usize, number: u32) {
+        self.t_longest.entered(cpu, number);
+    }
+
+    /// One pool refusal of the fault gate (DW2 §16.4): see
+    /// [`pressure::PoolTally::refused`].
+    pub(crate) fn pool_refused(&self, opened: u64, waited: bool, expired: bool) {
+        self.pool.refused(opened, waited, expired);
     }
 
     /// A commit step began at `began`, admitted from `admit_began` to
@@ -906,7 +933,15 @@ impl<const CPUS: usize> StepTally<CPUS> {
             us(&self.fault_shared_total),
             us(&self.fault_shared_longest),
         ));
-        let [served, present, released, retry, unserved, exhausted] = self
+        let [
+            served,
+            present,
+            released,
+            retry,
+            unserved,
+            exhausted,
+            waiting,
+        ] = self
             .fault_passes
             .each_ref()
             .map(|count| count.load(Ordering::Relaxed));
@@ -915,7 +950,7 @@ impl<const CPUS: usize> StepTally<CPUS> {
             self.fault_passes_fast.load(Ordering::Relaxed),
         ));
         line(format_args!(
-            "fault-passes-other unserved={unserved} exhausted={exhausted} fill-in-serves={}",
+            "fault-passes-other unserved={unserved} exhausted={exhausted} fill-in-serves={} waiting={waiting}",
             self.fill_in_serves.load(Ordering::Relaxed),
         ));
         let [
@@ -1061,6 +1096,9 @@ impl<const CPUS: usize> StepTally<CPUS> {
         self.write_finalize_lines(now, &mut line);
         self.write_measure_lines(tsc_hz, &mut line);
         self.write_admission_line(&mut line);
+        self.pool.write_line(&mut line);
+        self.t_longest
+            .write_line(|ticks| ticks_to_us(ticks, tsc_hz), &mut line);
         self.write_usage_line(&mut line);
         let (timer_arm, records_dropped) = closing();
         write_closing_lines(timer_arm, records_dropped, line);
@@ -1533,11 +1571,32 @@ mod live {
     static DRAIN_SOURCE: [core::sync::atomic::AtomicU8; CPU_CAPACITY] =
         [const { core::sync::atomic::AtomicU8::new(DrainSource::Other as u8) }; CPU_CAPACITY];
 
-    /// `cpu` is now draining as `source`.
+    /// `cpu` is now draining as `source`. Any source but a syscall leaves
+    /// the syscall `cpu` was in, for the `t-longest` line.
     pub(crate) fn set_drain_source(cpu: usize, source: DrainSource) {
         if let Some(slot) = DRAIN_SOURCE.get(cpu) {
             slot.store(source as u8, core::sync::atomic::Ordering::Relaxed);
         }
+        if source != DrainSource::Syscall {
+            TALLY.syscall_entered(cpu, 0);
+        }
+    }
+
+    /// `cpu` is draining as a syscall, in syscall `number` (DW2 §16.6).
+    pub(crate) fn set_syscall_source(cpu: usize, number: u32) {
+        set_drain_source(cpu, DrainSource::Syscall);
+        TALLY.syscall_entered(cpu, number);
+    }
+
+    /// The fault gate classified a refusal (DW2 §16.4): `opened` episodes,
+    /// and whether it waits or expired.
+    #[cfg(deepwyrm_integrated)]
+    pub(crate) fn pool_refused(opened: u64, refusal: crate::syscall::PoolRefusal) {
+        TALLY.pool_refused(
+            opened,
+            refusal == crate::syscall::PoolRefusal::Wait,
+            refusal == crate::syscall::PoolRefusal::Expire,
+        );
     }
 
     fn drain_source(cpu: usize) -> DrainSource {
@@ -1858,6 +1917,8 @@ mod live {
     }
 }
 
+#[cfg(all(deepwyrm_integrated, target_os = "none", target_arch = "x86_64"))]
+pub(crate) use live::pool_refused;
 #[cfg(all(target_os = "none", target_arch = "x86_64"))]
 pub(crate) use live::{
     admission_waited, after_safe_point, allow_teardown_step, at_safe_point, backing_allocated,
@@ -1865,9 +1926,9 @@ pub(crate) use live::{
     fault_ahead_began, fault_entered, fault_pass, fault_pass_began, fault_pass_fast,
     fault_returned, fault_stamped, fault_untimed, fill_in_served, finalize_hold_ended,
     finalize_queued, finalize_stepped, finalize_waited, now, owed, owed_wake, p_lock_released,
-    parked_call_ended, report, set_drain_source, step_began, streams_changed, t_lock_released,
-    t_lock_served, take_teardown_step, ticks, timed, timed_nested, usage_checked, window_declined,
-    windows_changed,
+    parked_call_ended, report, set_drain_source, set_syscall_source, step_began, streams_changed,
+    t_lock_released, t_lock_served, take_teardown_step, ticks, timed, timed_nested, usage_checked,
+    window_declined, windows_changed,
 };
 
 #[cfg(test)]
@@ -2496,7 +2557,7 @@ mod tests {
                 "faults-fast-parts check-us=0 commit-us=0 tables-us=0 return-us=0",
                 "faults-shared served=0 total-us=0 longest-us=0 check-us=0 tables-us=0 return-us=0",
                 "fault-passes served=0 already-present=0 released=0 retry=0 fast=0",
-                "fault-passes-other unserved=0 exhausted=0 fill-in-serves=0",
+                "fault-passes-other unserved=0 exhausted=0 fill-in-serves=0 waiting=0",
                 "fault-windows opened=0 closed=0",
                 "fault-ahead commits=0 frames=0 us=0",
                 "streams started=0 ended=0",
@@ -2527,7 +2588,7 @@ mod tests {
             lines[5..7],
             [
                 "fault-passes served=2 already-present=0 released=0 retry=0 fast=0",
-                "fault-passes-other unserved=0 exhausted=0 fill-in-serves=0",
+                "fault-passes-other unserved=0 exhausted=0 fill-in-serves=0 waiting=0",
             ]
         );
         // A shorter fault later keeps the longest.
@@ -2570,7 +2631,7 @@ mod tests {
                 "faults-fast-parts check-us=0 commit-us=0 tables-us=0 return-us=0",
                 "faults-shared served=0 total-us=0 longest-us=0 check-us=0 tables-us=0 return-us=0",
                 "fault-passes served=1 already-present=0 released=0 retry=2 fast=0",
-                "fault-passes-other unserved=0 exhausted=0 fill-in-serves=0",
+                "fault-passes-other unserved=0 exhausted=0 fill-in-serves=0 waiting=0",
             ]
         );
     }
@@ -2585,6 +2646,7 @@ mod tests {
             (FaultPass::Released, true),
             (FaultPass::Unserved, false),
             (FaultPass::Exhausted, false),
+            (FaultPass::Waiting, true),
         ] {
             tally.fault_entered(1, us(0));
             tally.fault_pass_began(1, us(1));
@@ -2613,7 +2675,7 @@ mod tests {
             lines[5..7],
             [
                 "fault-passes served=0 already-present=1 released=1 retry=0 fast=0",
-                "fault-passes-other unserved=1 exhausted=1 fill-in-serves=2",
+                "fault-passes-other unserved=1 exhausted=1 fill-in-serves=2 waiting=1",
             ]
         );
     }
@@ -2722,7 +2784,7 @@ mod tests {
                 "faults-fast-parts check-us=0 commit-us=0 tables-us=0 return-us=0",
                 "faults-shared served=0 total-us=0 longest-us=0 check-us=0 tables-us=0 return-us=0",
                 "fault-passes served=0 already-present=0 released=0 retry=0 fast=0",
-                "fault-passes-other unserved=0 exhausted=0 fill-in-serves=0",
+                "fault-passes-other unserved=0 exhausted=0 fill-in-serves=0 waiting=0",
                 "fault-windows opened=0 closed=0",
                 "fault-ahead commits=0 frames=0 us=0",
                 "streams started=0 ended=0",
@@ -2743,7 +2805,7 @@ mod tests {
                 "faults-fast-parts check-us=0 commit-us=0 tables-us=0 return-us=0",
                 "faults-shared served=0 total-us=0 longest-us=0 check-us=0 tables-us=0 return-us=0",
                 "fault-passes served=0 already-present=0 released=0 retry=0 fast=0",
-                "fault-passes-other unserved=0 exhausted=0 fill-in-serves=0",
+                "fault-passes-other unserved=0 exhausted=0 fill-in-serves=0 waiting=0",
                 "fault-windows opened=0 closed=0",
                 "fault-ahead commits=0 frames=0 us=0",
                 "streams started=0 ended=0",
@@ -2849,8 +2911,8 @@ mod tests {
         tally.t_lock_released(1, DrainSource::Gate, 3_000);
         let (out, before_closing) = report(&tally);
         // Every line before the closing lines is written by then.
-        assert_eq!(before_closing, 9 + 6 + 14 + 1);
-        assert_eq!(out.len(), 9 + 6 + 14 + 1 + 2);
+        assert_eq!(before_closing, 9 + 6 + 14 + 1 + 2);
+        assert_eq!(out.len(), 9 + 6 + 14 + 1 + 2 + 2);
         assert_eq!(out[8], "backing-alloc-longest-us=0 runs=0 pages=0");
         assert_eq!(out[14], "owed-wakes=0 unsent=0 queue=0 retirement=0");
         assert!(out[15].starts_with("faults served="));
@@ -2871,8 +2933,11 @@ mod tests {
         );
         assert!(out[28].starts_with("commit-steps "));
         assert_eq!(out[29], "admission-waits create=0 commit=0 fault=0");
+        assert_eq!(out[30], "pressure waits=0 expired=0 episodes=0");
+        // The T hold above was outside any step and any syscall.
+        assert_eq!(out[31], "t-longest call=0 us=2");
         assert_eq!(
-            out[30..],
+            out[32..],
             ["timer-arm retries=2 deferred=3", "records-dropped=0"]
         );
         assert!(!out.iter().any(|line| line.starts_with("usage-check")));
@@ -2894,9 +2959,11 @@ mod tests {
         let (out, _) = report(&tally);
         assert!(out[27].starts_with("commit-steps "));
         assert_eq!(out[28], "admission-waits create=1 commit=3 fault=2");
-        assert_eq!(out[29], "usage-check groups=1 mismatches=0");
+        assert!(out[29].starts_with("pressure "));
+        assert!(out[30].starts_with("t-longest "));
+        assert_eq!(out[31], "usage-check groups=1 mismatches=0");
         assert_eq!(
-            out[30..],
+            out[32..],
             ["timer-arm retries=2 deferred=3", "records-dropped=0"]
         );
     }
@@ -2909,23 +2976,25 @@ mod tests {
         let tally = StepTally::<2>::new();
         tally.usage_checked(0, 0);
         let (out, before_closing) = report(&tally);
-        assert_eq!(before_closing, 9 + 6 + 13 + 1 + 1);
+        assert_eq!(before_closing, 9 + 6 + 13 + 1 + 2 + 1);
         assert_eq!(
             out[27],
             "commit-steps count=0 admit-us=0 take-us=0 rest-us=0"
         );
         assert_eq!(out[28], "admission-waits create=0 commit=0 fault=0");
-        assert_eq!(out[29], "usage-check groups=0 mismatches=0");
+        assert_eq!(out[29], "pressure waits=0 expired=0 episodes=0");
+        assert_eq!(out[30], "t-longest call=0 us=0");
+        assert_eq!(out[31], "usage-check groups=0 mismatches=0");
         assert_eq!(
-            out[30..],
+            out[32..],
             ["timer-arm retries=2 deferred=3", "records-dropped=0"]
         );
 
         tally.usage_checked(12, 3);
-        assert_eq!(report(&tally).0[29], "usage-check groups=12 mismatches=3");
+        assert_eq!(report(&tally).0[31], "usage-check groups=12 mismatches=3");
         tally.usage_checked(usize::MAX, usize::MAX);
         assert_eq!(
-            report(&tally).0[29],
+            report(&tally).0[31],
             "usage-check groups=2147483647 mismatches=2147483647"
         );
     }
@@ -3004,7 +3073,7 @@ mod tests {
             lines[5..7],
             [
                 "fault-passes served=2 already-present=1 released=0 retry=0 fast=3",
-                "fault-passes-other unserved=0 exhausted=0 fill-in-serves=0",
+                "fault-passes-other unserved=0 exhausted=0 fill-in-serves=0 waiting=0",
             ]
         );
         // A fast serve missing a stamp, or after the slow serve answered, is
@@ -3704,7 +3773,7 @@ mod tests {
                     "fault-passes served={LARGEST} already-present={LARGEST} released={LARGEST} retry={LARGEST} fast={LARGEST}"
                 ),
                 std::format!(
-                    "fault-passes-other unserved={LARGEST} exhausted={LARGEST} fill-in-serves={LARGEST}"
+                    "fault-passes-other unserved={LARGEST} exhausted={LARGEST} fill-in-serves={LARGEST} waiting={LARGEST}"
                 ),
             ]
         );
@@ -3821,8 +3890,64 @@ mod tests {
                 "faults-fast-parts check-us=2 commit-us=3 tables-us=2 return-us=2",
                 "faults-shared served=1 total-us=9 longest-us=9 check-us=3 tables-us=4 return-us=2",
                 "fault-passes served=3 already-present=1 released=0 retry=0 fast=4",
-                "fault-passes-other unserved=0 exhausted=0 fill-in-serves=0",
+                "fault-passes-other unserved=0 exhausted=0 fill-in-serves=0 waiting=0",
             ]
         );
+    }
+
+    /// DW2 §16.6: the fault gate's pool refusals are counted by what they
+    /// did, with the episodes their records opened; a refusal that was the
+    /// job's own is not counted.
+    #[test]
+    fn pool_refusals_are_counted_in_the_pressure_line() {
+        let tally = StepTally::<2>::new();
+        tally.pool_refused(1, true, false);
+        tally.pool_refused(0, true, false);
+        tally.pool_refused(0, false, true);
+        tally.pool_refused(2, true, false);
+        tally.pool_refused(0, false, false);
+        let (out, _) = report(&tally);
+        assert_eq!(out[29], "pressure waits=3 expired=1 episodes=3");
+    }
+
+    /// DW2 §16.6 (§15.9's look): the longest hold of T outside a step is
+    /// kept per CPU with the syscall it was in, and the line names the
+    /// longest over every CPU. A hold in a step, or in a call's safe point,
+    /// is not a candidate; leaving the syscall names 0.
+    #[test]
+    fn the_longest_hold_outside_a_step_names_its_syscall() {
+        let tally = StepTally::<2>::new();
+        let hold = |cpu: usize, from: u64, to: u64| {
+            tally.t_lock_served(cpu, None, from);
+            tally.t_lock_released(cpu, DrainSource::Syscall, to);
+        };
+        tally.syscall_entered(0, 0x0002_0001);
+        hold(0, 0, 5_000);
+        // Longer, but inside a timed step: not a candidate.
+        tally.step_began(0, 1);
+        hold(0, 0, 900_000);
+        tally.step_ended(0, StepCall::Map, 2);
+        // Longer, on the other CPU, in another syscall.
+        tally.syscall_entered(1, 0x0001_0003);
+        hold(1, 0, 20_000);
+        // Shorter, after it left the syscall.
+        tally.syscall_entered(1, 0);
+        hold(1, 0, 10_000);
+        let longest = |tally: &StepTally<2>| {
+            report(tally)
+                .0
+                .into_iter()
+                .find(|line| line.starts_with("t-longest "))
+                .unwrap()
+        };
+        // 20_001 ticks at 1 GHz.
+        assert_eq!(longest(&tally), "t-longest call=65539 us=20");
+        // Outside any syscall, the longest names 0.
+        let other = StepTally::<2>::new();
+        other.syscall_entered(0, 7);
+        other.syscall_entered(0, 0);
+        other.t_lock_served(0, None, 0);
+        other.t_lock_released(0, DrainSource::Gate, 3_000_000);
+        assert_eq!(longest(&other), "t-longest call=0 us=3000");
     }
 }

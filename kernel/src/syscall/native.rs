@@ -1546,15 +1546,23 @@ pub(crate) enum UserPageFaultOutcome {
     /// Refused while an exited Process's teardown was owed: a teardown step
     /// ran instead (DW2 §10.10 item 7). Return; the touch faults again.
     Released,
+    /// Refused by a pool, not by the job's own limit, inside the pool's
+    /// grace (DW2 §16.2 decision 2): nothing was served. The gate gives the
+    /// CPU to a ready Thread if its quantum is spent, then returns; the
+    /// touch faults again.
+    Waiting,
     /// The runtime could not reach a safe point: poll for a stop and retry.
     Retry,
 }
 
 impl UserPageFaultOutcome {
     /// Whether the fault gate returns to the faulting instruction after
-    /// this outcome: `Served`, `AlreadyPresent` and `Released`.
+    /// this outcome: `Served`, `AlreadyPresent`, `Released` and `Waiting`.
     pub(crate) const fn returns_to_program(self) -> bool {
-        matches!(self, Self::Served | Self::AlreadyPresent | Self::Released)
+        matches!(
+            self,
+            Self::Served | Self::AlreadyPresent | Self::Released | Self::Waiting
+        )
     }
 }
 
@@ -1640,12 +1648,21 @@ pub(crate) fn fault_gate_action(pass: &FaultPass) -> FaultGateAction {
         (
             UserPageFaultOutcome::Served
             | UserPageFaultOutcome::AlreadyPresent
-            | UserPageFaultOutcome::Released,
+            | UserPageFaultOutcome::Released
+            | UserPageFaultOutcome::Waiting,
             Some(FaultReturn {
                 authorized: Err(error),
                 ..
             }),
         ) => FaultGateAction::InvalidReturn(error),
+        // A waiting touch always takes the preemption path (DW2 §16.5): the
+        // gate there yields to a ready Thread once its quantum is spent.
+        (
+            UserPageFaultOutcome::Waiting,
+            Some(FaultReturn {
+                authorized: Ok(()), ..
+            }),
+        ) => FaultGateAction::Return { reschedule: true },
         (
             UserPageFaultOutcome::Served
             | UserPageFaultOutcome::AlreadyPresent
@@ -1660,7 +1677,8 @@ pub(crate) fn fault_gate_action(pass: &FaultPass) -> FaultGateAction {
         (
             UserPageFaultOutcome::Served
             | UserPageFaultOutcome::AlreadyPresent
-            | UserPageFaultOutcome::Released,
+            | UserPageFaultOutcome::Released
+            | UserPageFaultOutcome::Waiting,
             None,
         ) => FaultGateAction::EndException,
     }
@@ -1742,6 +1760,13 @@ pub(crate) trait NativeSyscallFrameRuntime: NativeSyscallHandler {
         &mut self,
         record: crate::arch::x86_64::exceptions::UserExceptionRecord,
     ) -> ExceptionTermination;
+
+    /// The pause before a waiting touch is given back to the program (DW2
+    /// §16.5): with IF clear and no runtime lock held, as the pause before a
+    /// refused terminal preparation is tried again, servicing this CPU's
+    /// pending TLB shootdown on every iteration. A runtime without on-demand
+    /// objects never waits, and pauses for nothing.
+    fn pause_before_touching_again(&mut self) {}
 
     /// Ends the current Process for a fault on an on-demand page that could
     /// not be given a frame, with `DW_TERMINATION_RESOURCE_POLICY` (DW2 M6

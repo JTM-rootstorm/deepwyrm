@@ -5,13 +5,13 @@ use deepwyrm_abi::{
     DW_INTERRUPT_INFO_V1_SIZE, DW_KERNEL_LIMITS_V1_SIZE, DW_MEMORY_OBJECT_INFO_V1_SIZE,
     DW_OBJECT_INFO_V1_SIZE, DW_PROCESS_CREATE_ARGS_V1_SIZE, DW_PROCESS_CREATE_RESULT_V1_SIZE,
     DW_RECEIVED_HANDLE_INFO_V1_SIZE, DW_TASK_GROUP_MEMORY_INFO_V1_SIZE,
-    DW_TASK_TERMINATION_INFO_V1_SIZE, DW_THREAD_START_ARGS_V1_SIZE, DW_WAIT_ITEM_V1_SIZE,
-    DW_WAIT_RESULT_V1_SIZE, DwAbiInfoV1, DwAddressRegionMapArgsV1, DwChannelReceiveResultV1,
-    DwDeviceResourceInfoV1, DwHandle, DwHandleTransferOperation, DwHandleTransferV1,
-    DwInterruptInfoV1, DwKernelLimitsV1, DwMemoryObjectInfoV1, DwObjectInfoV1,
-    DwProcessCreateArgsV1, DwProcessCreateResultV1, DwReceivedHandleInfoV1, DwRights, DwSignals,
-    DwTaskGroupMemoryInfoV1, DwTaskTerminationInfoV1, DwThreadStartArgsV1, DwWaitItemV1,
-    DwWaitResultV1,
+    DW_TASK_GROUP_PRESSURE_INFO_V1_SIZE, DW_TASK_TERMINATION_INFO_V1_SIZE,
+    DW_THREAD_START_ARGS_V1_SIZE, DW_WAIT_ITEM_V1_SIZE, DW_WAIT_RESULT_V1_SIZE, DwAbiInfoV1,
+    DwAddressRegionMapArgsV1, DwChannelReceiveResultV1, DwDeviceResourceInfoV1, DwHandle,
+    DwHandleTransferOperation, DwHandleTransferV1, DwInterruptInfoV1, DwKernelLimitsV1,
+    DwMemoryObjectInfoV1, DwObjectInfoV1, DwProcessCreateArgsV1, DwProcessCreateResultV1,
+    DwReceivedHandleInfoV1, DwRights, DwSignals, DwTaskGroupMemoryInfoV1, DwTaskTerminationInfoV1,
+    DwThreadStartArgsV1, DwWaitItemV1, DwWaitResultV1,
 };
 
 use crate::service::ObjectInfoResult;
@@ -30,12 +30,20 @@ pub(crate) struct EncodedObjectInfo {
     /// The root TaskGroup's memory record, whose `free_pages` the caller
     /// fills from the frame allocator under P (DW2 M5).
     wants_free_pages: bool,
+    /// A TaskGroup's pressure record, whose `waiting_ns` the caller fills
+    /// from the monotonic clock (DW2 M9).
+    pressure: Option<crate::task::pressure::Pressure>,
 }
 
 /// Byte offset of `DwTaskGroupMemoryInfoV1::free_pages`.
 const TASK_GROUP_MEMORY_FREE_PAGES_OFFSET: usize = 32;
 
 const _: () = assert!(DW_TASK_GROUP_MEMORY_INFO_V1_SIZE as usize <= MAX_OBJECT_INFO_BYTES);
+
+/// Byte offset of `DwTaskGroupPressureInfoV1::waiting_ns`.
+const TASK_GROUP_PRESSURE_WAITING_OFFSET: usize = 16;
+
+const _: () = assert!(DW_TASK_GROUP_PRESSURE_INFO_V1_SIZE as usize <= MAX_OBJECT_INFO_BYTES);
 
 impl EncodedObjectInfo {
     pub(crate) const fn bytes(&self) -> &[u8] {
@@ -57,6 +65,19 @@ impl EncodedObjectInfo {
     pub(crate) fn fill_free_pages(&mut self, pages: u64) {
         if self.wants_free_pages {
             put_u64(&mut self.bytes, TASK_GROUP_MEMORY_FREE_PAGES_OFFSET, pages);
+        }
+    }
+
+    /// Fills a TaskGroup pressure record's `waiting_ns`: the age at `now`
+    /// of the episode open when the record was copied. Does nothing for any
+    /// other record.
+    pub(crate) fn fill_waiting_ns(&mut self, now: u64) {
+        if let Some(pressure) = self.pressure {
+            put_u64(
+                &mut self.bytes,
+                TASK_GROUP_PRESSURE_WAITING_OFFSET,
+                pressure.waiting_ns(now),
+            );
         }
     }
 }
@@ -158,6 +179,7 @@ pub(crate) fn encode_u32(value: u32) -> [u8; 4] {
 pub(crate) fn encode_object_info(result: ObjectInfoResult) -> EncodedObjectInfo {
     let mut bytes = [0; MAX_OBJECT_INFO_BYTES];
     let mut wants_free_pages = false;
+    let mut pressure = None;
     let len = match result {
         ObjectInfoResult::Basic(info) => {
             encode_basic_info(&mut bytes, info);
@@ -184,12 +206,32 @@ pub(crate) fn encode_object_info(result: ObjectInfoResult) -> EncodedObjectInfo 
             wants_free_pages = root;
             DW_TASK_GROUP_MEMORY_INFO_V1_SIZE as usize
         }
+        ObjectInfoResult::TaskGroupPressure(record) => {
+            encode_task_group_pressure_info(&mut bytes, record);
+            pressure = Some(record);
+            DW_TASK_GROUP_PRESSURE_INFO_V1_SIZE as usize
+        }
     };
     EncodedObjectInfo {
         bytes,
         len,
         wants_free_pages,
+        pressure,
     }
+}
+
+/// `DwTaskGroupPressureInfoV1`, little-endian, with `waiting_ns` zero until
+/// [`EncodedObjectInfo::fill_waiting_ns`].
+fn encode_task_group_pressure_info(
+    bytes: &mut [u8; MAX_OBJECT_INFO_BYTES],
+    record: crate::task::pressure::Pressure,
+) {
+    put_u32(bytes, 0, DW_TASK_GROUP_PRESSURE_INFO_V1_SIZE);
+    put_u32(bytes, 4, 1);
+    put_u64(bytes, 8, record.refusals());
+    put_u64(bytes, TASK_GROUP_PRESSURE_WAITING_OFFSET, 0);
+    put_u64(bytes, 24, record.expired());
+    put_u64(bytes, 32, 0);
 }
 
 fn encode_task_group_memory_info(

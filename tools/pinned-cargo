@@ -199,6 +199,51 @@ else
     export DEEPWYRM_ACCEPTED_RUST_LLD="$rust_lld"
 fi
 
+# LLVM tools for both lanes (build scripts and tests run them by name):
+# clang and lld from the project's LLVM fork build, hash-verified, through a
+# lane-local directory of links that names only them; the rest from the
+# system LLVM 22. No other system LLVM directory stays on PATH, so a tool
+# missing from both is not found rather than taken from another version.
+llvm_identity="$workspace/tooling/host-rust-toolchain.toml"
+llvm_fork_relative=$(config_value "$llvm_identity" llvm_fork_build)
+llvm_clang_relative=$(config_value "$llvm_identity" clang_binary)
+llvm_lld_relative=$(config_value "$llvm_identity" lld_binary)
+case "$llvm_fork_relative/$llvm_clang_relative/$llvm_lld_relative" in
+    /*|*..*) fail "LLVM fork build paths must be non-traversing and project-relative" ;;
+esac
+llvm_fork=$(realpath -m -- "$project_root/$llvm_fork_relative")
+case "$llvm_fork" in
+    "$project_root"/.tmp/*) ;;
+    *) fail "LLVM fork build must resolve beneath $project_root/.tmp" ;;
+esac
+llvm_clang="$llvm_fork/$llvm_clang_relative"
+llvm_lld="$llvm_fork/$llvm_lld_relative"
+[ ! -L "$llvm_clang" ] && [ ! -L "$llvm_lld" ] || fail "LLVM fork clang and lld must not be links"
+verify_file "$llvm_clang" "$(config_value "$llvm_identity" clang_sha256)" "LLVM fork clang"
+verify_file "$llvm_lld" "$(config_value "$llvm_identity" lld_sha256)" "LLVM fork lld"
+llvm_tool_bin=$(config_value "$llvm_identity" llvm_tool_bin_directory)
+[ -d "$llvm_tool_bin" ] || fail "system LLVM tool directory is not a directory: $llvm_tool_bin"
+llvm_links="$workspace/.tmp/llvm-fork-bin"
+mkdir -p -- "$llvm_links"
+for llvm_name in clang clang-22 clang++; do
+    ln -sfn -- "$llvm_clang" "$llvm_links/$llvm_name"
+done
+for llvm_name in ld.lld lld; do
+    ln -sfn -- "$llvm_lld" "$llvm_links/$llvm_name"
+done
+llvm_path=
+llvm_rest=$PATH:
+while [ -n "$llvm_rest" ]; do
+    llvm_entry=${llvm_rest%%:*}
+    llvm_rest=${llvm_rest#*:}
+    case "$llvm_entry" in
+        ""|/usr/lib/llvm/*) continue ;;
+    esac
+    llvm_path=${llvm_path:+$llvm_path:}$llvm_entry
+done
+export PATH="$llvm_links:$llvm_tool_bin:$llvm_path"
+export DEEPWYRM_CLANG="$llvm_clang"
+
 cargo_home_relative=$(config_value "$identity" cargo_home)
 case "$cargo_home_relative" in
     /*|*..*) fail "lane Cargo home must be a non-traversing project-relative path" ;;

@@ -1103,6 +1103,12 @@ impl<'borrow, 'root, const RANGE_CAPACITY: usize, const ROLE_CAPACITY: usize>
         self.roles.available_frames()
     }
 
+    /// The frames the allocator was given at boot (DW2 §16.2 decision 10):
+    /// an on-demand create of more pages than this is refused.
+    pub(crate) fn initial_frames(&self) -> u64 {
+        self.roles.initial_frames()
+    }
+
     /// Preflights a writable range and detaches its mapping-stability pin from
     /// this short address-space borrow so a blocked syscall may retain it.
     pub(crate) fn preflight_owned_output(

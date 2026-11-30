@@ -1,9 +1,10 @@
 //! Host tools that kernel integration tests run, resolved from central tooling.
 //!
 //! A test that needs one of these fails when it cannot be found; it never
-//! passes by skipping (S1.2). Clang and the LLVM utilities come from system
-//! packages and are resolved by name from `PATH`, never pinned by path or hash.
-//! `tools/pinned-cargo` exports the host `rustc` as `RUSTC`.
+//! passes by skipping (S1.2). Clang and the LLVM utilities are resolved by
+//! name from `PATH`, which `tools/pinned-cargo` sets: clang and `ld.lld` from
+//! the project's hash-verified LLVM fork build, the other utilities from the
+//! system LLVM 22. `tools/pinned-cargo` exports the host `rustc` as `RUSTC`.
 
 #![allow(dead_code, reason = "each test crate uses a subset of these tools")]
 

@@ -22,4 +22,14 @@ rust_analyzer_binary = "/opt/rust-bin-1.98.1/bin/rust-analyzer"
 rust_src_root = "/opt/rust-bin-1.98.1/lib/rustlib/src/rust"
 rust_src_std_entry = "/opt/rust-bin-1.98.1/lib/rustlib/src/rust/library/std/src/lib.rs"
 rust_src_core_entry = "/opt/rust-bin-1.98.1/lib/rustlib/src/rust/library/core/src/lib.rs"
-clang_binary = "/usr/lib/llvm/22/bin/clang-22"
+# The LLVM tools both lanes' build scripts and tests run (the kernel's
+# assembler, the contract tests' linker). clang and lld are the project's own
+# LLVM fork build, beneath the project root and pinned by hash as the SDK pins
+# its clang; the system's LLVM 22 clang and lld were removed (2026-11-25). The
+# other LLVM utilities still come from the system LLVM 22 packages, by path.
+llvm_fork_build = ".tmp/llvm-tc2-build"
+clang_binary = "bin/clang-22"
+clang_sha256 = "aa4ec2029a01ce9fbfed09c6db6ad5bc92944e4a664a29a5baca462553b960d0"
+lld_binary = "bin/lld"
+lld_sha256 = "082b71a180f18bb20c1dcbb21d23ba5a98964331a10f7572d3b5cd3962b16ffa"
+llvm_tool_bin_directory = "/usr/lib/llvm/22/bin"

@@ -20,6 +20,11 @@ use crate::object::{
 mod authority;
 mod blocked_operation;
 mod execution;
+#[cfg_attr(
+    not(all(deepwyrm_integrated, target_os = "none", target_arch = "x86_64")),
+    allow(dead_code, reason = "only the live fault gate records a pool refusal")
+)]
+pub(crate) mod pressure;
 pub(crate) mod quota;
 mod scheduler;
 #[cfg(any(
@@ -459,6 +464,8 @@ struct TaskGroupRecord<const GROUPS: usize, const PROCESSES: usize> {
     reserved_processes: [Option<ObjectId>; PROCESSES],
     /// `task_group_limit` limits, indexed by class; see [`quota`].
     limits: [u32; quota::LIMIT_CLASSES],
+    /// Pool refusals at this group (DW2 §16.3), written only under T.
+    pressure: pressure::Pressure,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

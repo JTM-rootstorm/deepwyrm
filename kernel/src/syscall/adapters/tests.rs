@@ -2065,6 +2065,10 @@ impl TestBacking {
 }
 
 impl MemoryObjectBackingAccess for TestBacking {
+    fn usable_frames(&self) -> u64 {
+        self.roles.initial_frames()
+    }
+
     #[allow(
         unsafe_code,
         reason = "the host fixture models the production post-zeroing typed role transition"
@@ -2128,6 +2132,10 @@ impl<B> UserPageAccess for SplitMemoryObjectAccess<'_, B> {
 }
 
 impl<B: MemoryObjectBackingAccess> MemoryObjectBackingAccess for SplitMemoryObjectAccess<'_, B> {
+    fn usable_frames(&self) -> u64 {
+        self.backing.usable_frames()
+    }
+
     fn allocate_zeroed_backing(
         &mut self,
         page_count: u64,
@@ -11972,7 +11980,7 @@ fn a_deferred_memory_object_create_consumes_or_returns_its_early_backing() {
 
     // Success consumes the early backing and records the handle.
     let early = backing.allocate_zeroed_backing(1);
-    let mut access = DeferredMemoryObjectAccess::new(deferred(), 1, Some(early));
+    let mut access = DeferredMemoryObjectAccess::new(deferred(), 1, Some(early), u64::MAX);
     assert_eq!(
         create(&mut access, &mut registry, &mut memory, &mut tasks, 0),
         DW_STATUS_SUCCESS
@@ -11990,7 +11998,7 @@ fn a_deferred_memory_object_create_consumes_or_returns_its_early_backing() {
     // A binding failure: the adapter rolls the backing back, and the deferred
     // access keeps it for the caller's rollback.
     let early = backing.allocate_zeroed_backing(1);
-    let mut access = DeferredMemoryObjectAccess::new(deferred(), 1, Some(early));
+    let mut access = DeferredMemoryObjectAccess::new(deferred(), 1, Some(early), u64::MAX);
     assert_eq!(
         create(&mut access, &mut registry, &mut memory, &mut tasks, 0),
         DW_STATUS_NO_RESOURCES
@@ -12001,7 +12009,7 @@ fn a_deferred_memory_object_create_consumes_or_returns_its_early_backing() {
 
     // Unknown flags fail before the allocation: the early backing returns.
     let early = backing.allocate_zeroed_backing(1);
-    let mut access = DeferredMemoryObjectAccess::new(deferred(), 1, Some(early));
+    let mut access = DeferredMemoryObjectAccess::new(deferred(), 1, Some(early), u64::MAX);
     assert_eq!(
         create(&mut access, &mut registry, &mut memory, &mut tasks, 2),
         DW_STATUS_INVALID_ARGUMENT
@@ -12015,6 +12023,7 @@ fn a_deferred_memory_object_create_consumes_or_returns_its_early_backing() {
         deferred(),
         1,
         Some(Err(deepwyrm_abi::DW_STATUS_NO_MEMORY)),
+        u64::MAX,
     );
     assert_eq!(
         create(&mut access, &mut registry, &mut memory, &mut tasks, 0),
@@ -14198,6 +14207,7 @@ fn the_live_memory_object_create_path_is_limited() {
                 crate::memory::usercopy::DeferredUserOutput::new(Some(range)),
                 1,
                 Some(early),
+                u64::MAX,
             );
             let status = memory_object_create_owned(
                 &mut access,
@@ -14467,6 +14477,7 @@ fn memory_object_pages_are_limited_and_released() {
             crate::memory::usercopy::DeferredUserOutput::new(Some(range)),
             pages,
             Some(early),
+            u64::MAX,
         );
         let status = memory_object_create_owned(
             &mut access,
@@ -14643,6 +14654,7 @@ fn an_on_demand_object_charges_its_creator_per_commit() {
             crate::memory::usercopy::DeferredUserOutput::new(Some(range)),
             pages,
             Some(early.map_err(|_| deepwyrm_abi::DW_STATUS_NO_MEMORY)),
+            u64::MAX,
         );
         let status = memory_object_create_owned(
             &mut access,
@@ -14865,6 +14877,7 @@ fn a_quota_refused_early_backing_fails_closed() {
         crate::memory::usercopy::DeferredUserOutput::new(Some(range)),
         1,
         Some(Err(DW_STATUS_NO_RESOURCES)),
+        u64::MAX,
     );
     let handles = tasks.process_handle_count(process).unwrap();
     assert!(memory_object_quota_allows(&registry, &tasks, process, 1));
@@ -14890,7 +14903,9 @@ fn a_quota_refused_early_backing_fails_closed() {
 }
 
 mod dma;
+mod overcommit;
 mod owed_refusal;
+mod pressure_info;
 
 /// DW2 §7.3 R7: two threads' creates admitted before either allocates see
 /// each other's reservation, so together they cannot pass the group's limit.

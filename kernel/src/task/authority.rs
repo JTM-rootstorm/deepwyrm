@@ -44,6 +44,7 @@ impl<const GROUPS: usize, const PROCESSES: usize, const THREADS: usize, const HA
             processes: [None; PROCESSES],
             reserved_processes: [None; PROCESSES],
             limits: [quota::UNLIMITED; quota::LIMIT_CLASSES],
+            pressure: super::pressure::Pressure::default(),
         });
         Ok(TaskPayloadBinding::TaskGroup { creation, key })
     }
@@ -97,6 +98,7 @@ impl<const GROUPS: usize, const PROCESSES: usize, const THREADS: usize, const HA
             processes: [None; PROCESSES],
             reserved_processes: [None; PROCESSES],
             limits: [quota::UNLIMITED; quota::LIMIT_CLASSES],
+            pressure: super::pressure::Pressure::default(),
         });
         Ok(TaskPayloadBinding::TaskGroup { creation, key })
     }
@@ -1692,7 +1694,7 @@ impl<const GROUPS: usize, const PROCESSES: usize, const THREADS: usize, const HA
         Ok(())
     }
 
-    fn group_slot(&self, key: TaskGroupKey) -> Result<usize, TaskError> {
+    pub(super) fn group_slot(&self, key: TaskGroupKey) -> Result<usize, TaskError> {
         self.groups
             .iter()
             .position(|record| record.as_ref().is_some_and(|record| record.object == key.0))
@@ -1710,7 +1712,10 @@ impl<const GROUPS: usize, const PROCESSES: usize, const THREADS: usize, const HA
             .position(|record| record.as_ref().is_some_and(|record| record.object == key.0))
             .ok_or(TaskError::InvalidTask)
     }
-    fn process(&self, key: ProcessKey) -> Result<&ProcessRecord<THREADS, HANDLES>, TaskError> {
+    pub(super) fn process(
+        &self,
+        key: ProcessKey,
+    ) -> Result<&ProcessRecord<THREADS, HANDLES>, TaskError> {
         let slot = self.process_slot(key)?;
         Ok(self.processes[slot]
             .as_ref()

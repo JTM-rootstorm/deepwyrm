@@ -19,11 +19,11 @@
 
 /* The semantic ABI fingerprint as the descriptor bytes of the
  * `.note.deepwyrm.abi` ELF note, and as four little-endian words. */
-#define DW_ABI_FINGERPRINT_BYTES 0x83, 0xd2, 0x3d, 0xe4, 0x38, 0x05, 0x30, 0xdf, 0x16, 0x54, 0x2e, 0x82, 0x6c, 0x36, 0x7f, 0x78, 0x84, 0xb9, 0xbd, 0x79, 0x9e, 0x7f, 0xaa, 0x37, 0xc2, 0x15, 0xb4, 0xaf, 0xba, 0xfd, 0x2d, 0x5d
-#define DW_ABI_FINGERPRINT_WORD0 0xdf300538e43dd283
-#define DW_ABI_FINGERPRINT_WORD1 0x787f366c822e5416
-#define DW_ABI_FINGERPRINT_WORD2 0x37aa7f9e79bdb984
-#define DW_ABI_FINGERPRINT_WORD3 0x5d2dfdbaafb415c2
+#define DW_ABI_FINGERPRINT_BYTES 0x8d, 0x99, 0xbc, 0x6a, 0xfd, 0x7b, 0xbb, 0xfe, 0x76, 0x99, 0x21, 0x9f, 0x39, 0x82, 0x5e, 0x54, 0x5f, 0x15, 0x46, 0x67, 0x3e, 0x9e, 0x7b, 0x46, 0xa3, 0x16, 0x77, 0x3d, 0x0d, 0xc8, 0xc4, 0xfe
+#define DW_ABI_FINGERPRINT_WORD0 0xfebb7bfd6abc998d
+#define DW_ABI_FINGERPRINT_WORD1 0x545e82399f219976
+#define DW_ABI_FINGERPRINT_WORD2 0x467b9e3e6746155f
+#define DW_ABI_FINGERPRINT_WORD3 0xfec4c80d3d7716a3
 #define DW_ABI_NOTE_NAME "Deepwyrm"
 #define DW_ABI_NOTE_TYPE_FINGERPRINT 1
 
@@ -579,6 +579,8 @@ static inline int dw_signals_are_compatible(DwObjectType object_type, DwSignals 
 #define DW_OBJECT_INFO_TASK_STATE_V1 ((uint32_t)(65537))
 /* Typed object_get_info topic for a TaskGroup's MEMORY_PAGES limit, usage and headroom; free frames only on the root TaskGroup. */
 #define DW_OBJECT_INFO_TASK_GROUP_MEMORY_V1 ((uint32_t)(65538))
+/* Typed object_get_info topic for a TaskGroup's pool refusals: first touches refused by this group as a pool, not as the toucher's own limit, or, on the root TaskGroup, for want of a free frame. */
+#define DW_OBJECT_INFO_TASK_GROUP_PRESSURE_V1 ((uint32_t)(65539))
 /* Typed object_get_info topic for exact logical MemoryObject byte size. */
 #define DW_OBJECT_INFO_MEMORY_OBJECT_V1 ((uint32_t)(131073))
 /* Typed object_get_info topic for immutable DeviceResource identity and range metadata. */
@@ -692,7 +694,7 @@ static inline int dw_signals_are_compatible(DwObjectType object_type, DwSignals 
 #define DW_SYSCALL_THREAD_TERMINATE ((DwSyscallId)(UINT32_C(0x00010023)))
 /* Set the calling thread's FS base, its user thread pointer. fs_base must be a lower-half canonical address (below 0x0000800000000000) or DW_STATUS_INVALID_ARGUMENT is returned. The value stays with the thread across preemption and migration; a new thread starts with FS base 0. GS is never user-settable. */
 #define DW_SYSCALL_THREAD_SET_FS_BASE ((DwSyscallId)(UINT32_C(0x00010024)))
-/* Create a zero-filled page-backed MemoryObject with an immutable size. Zero, unaligned, or overflowing byte_len and unknown flags are INVALID_ARGUMENT; with DW_MEMORY_OBJECT_CREATE_FLAG_ON_DEMAND, byte_len above 2^36 pages is INVALID_ARGUMENT; inaccessible output storage is BAD_ADDRESS; backing exhaustion is NO_MEMORY. Requested rights must be nonzero, known, and object-compatible, and failure publishes no handle. */
+/* Create a zero-filled page-backed MemoryObject with an immutable size. Zero, unaligned, or overflowing byte_len and unknown flags are INVALID_ARGUMENT; with DW_MEMORY_OBJECT_CREATE_FLAG_ON_DEMAND, byte_len above 2^36 pages is INVALID_ARGUMENT; inaccessible output storage is BAD_ADDRESS; a create that finds no frames for its backing is NO_RESOURCES and may pass later, once owed finalization frees frames; NO_MEMORY is only an on-demand byte_len of more pages than the machine has usable frames, which never passes later. Requested rights must be nonzero, known, and object-compatible, and failure publishes no handle. */
 #define DW_SYSCALL_MEMORY_OBJECT_CREATE ((DwSyscallId)(UINT32_C(0x00020001)))
 /* Give every page of the page-aligned range [offset, offset + byte_len) of an on-demand MemoryObject a zeroed frame now, charged as a touch is (DW2 M6). Returns NO_RESOURCES when the creator's MEMORY_PAGES quota is spent and NO_MEMORY when frames run out; pages committed before the failure stay committed. Zero, unaligned, or overflowing ranges, and ranges beyond the object, are INVALID_ARGUMENT. On an object that is not on demand it succeeds and changes nothing. */
 #define DW_SYSCALL_MEMORY_OBJECT_COMMIT ((DwSyscallId)(UINT32_C(0x00020002)))
@@ -1330,6 +1332,31 @@ DW_STATIC_ASSERT(offsetof(DwTaskGroupMemoryInfoV1, usage) == 16, "DwTaskGroupMem
 DW_STATIC_ASSERT(offsetof(DwTaskGroupMemoryInfoV1, headroom) == 24, "DwTaskGroupMemoryInfoV1.headroom offset");
 DW_STATIC_ASSERT(offsetof(DwTaskGroupMemoryInfoV1, free_pages) == 32, "DwTaskGroupMemoryInfoV1.free_pages offset");
 DW_STATIC_ASSERT(offsetof(DwTaskGroupMemoryInfoV1, reserved) == 40, "DwTaskGroupMemoryInfoV1.reserved offset");
+
+/* A TaskGroup's pool refusals (DW2 M9): first touches it refused as a pool, which wait by faulting again for at most a grace from the start of their episode, and on the root TaskGroup touches that found no free frame. An episode opens at a refusal when none is open and ends when refusals stop for longer than a quiet gap. A snapshot. */
+typedef struct DwTaskGroupPressureInfoV1 {
+    /* Byte size of this structure. */
+    uint32_t size;
+    /* Structure version; set to one. */
+    uint32_t version;
+    /* Pool refusals at this group since it was created. */
+    uint64_t refusals;
+    /* Age of the open episode in nanoseconds, at least one while one is open; zero when none is open. */
+    uint64_t waiting_ns;
+    /* Pool refusals past the grace, which ended the touching Process. */
+    uint64_t expired;
+    /* Reserved; must be zero. */
+    uint64_t reserved;
+} DwTaskGroupPressureInfoV1;
+#define DW_TASK_GROUP_PRESSURE_INFO_V1_SIZE ((uint32_t)(40))
+DW_STATIC_ASSERT(sizeof(DwTaskGroupPressureInfoV1) == 40, "DwTaskGroupPressureInfoV1 size");
+DW_STATIC_ASSERT(DW_ALIGNOF(DwTaskGroupPressureInfoV1) == 8, "DwTaskGroupPressureInfoV1 alignment");
+DW_STATIC_ASSERT(offsetof(DwTaskGroupPressureInfoV1, size) == 0, "DwTaskGroupPressureInfoV1.size offset");
+DW_STATIC_ASSERT(offsetof(DwTaskGroupPressureInfoV1, version) == 4, "DwTaskGroupPressureInfoV1.version offset");
+DW_STATIC_ASSERT(offsetof(DwTaskGroupPressureInfoV1, refusals) == 8, "DwTaskGroupPressureInfoV1.refusals offset");
+DW_STATIC_ASSERT(offsetof(DwTaskGroupPressureInfoV1, waiting_ns) == 16, "DwTaskGroupPressureInfoV1.waiting_ns offset");
+DW_STATIC_ASSERT(offsetof(DwTaskGroupPressureInfoV1, expired) == 24, "DwTaskGroupPressureInfoV1.expired offset");
+DW_STATIC_ASSERT(offsetof(DwTaskGroupPressureInfoV1, reserved) == 32, "DwTaskGroupPressureInfoV1.reserved offset");
 
 /* Read-only Interrupt source, lifecycle, parent-resource, and bounded pending-state information. */
 typedef struct DwInterruptInfoV1 {

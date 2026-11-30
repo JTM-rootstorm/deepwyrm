@@ -8,10 +8,10 @@ pub const DW_ABI_VERSION: u32 = 0;
 /// the descriptor of the `.note.deepwyrm.abi` ELF note every native binary
 /// carries, and `abi_get_info` reports the running kernel's in
 /// `DwAbiInfoV1::abi_fingerprint`.
-pub const DW_ABI_FINGERPRINT: [u8; 32] = [131, 210, 61, 228, 56, 5, 48, 223, 22, 84, 46, 130, 108, 54, 127, 120, 132, 185, 189, 121, 158, 127, 170, 55, 194, 21, 180, 175, 186, 253, 45, 93];
+pub const DW_ABI_FINGERPRINT: [u8; 32] = [141, 153, 188, 106, 253, 123, 187, 254, 118, 153, 33, 159, 57, 130, 94, 84, 95, 21, 70, 103, 62, 158, 123, 70, 163, 22, 119, 61, 13, 200, 196, 254];
 
 /// `DW_ABI_FINGERPRINT` as four little-endian words, for assemblers.
-pub const DW_ABI_FINGERPRINT_WORDS: [u64; 4] = [0xdf300538e43dd283, 0x787f366c822e5416, 0x37aa7f9e79bdb984, 0x5d2dfdbaafb415c2];
+pub const DW_ABI_FINGERPRINT_WORDS: [u64; 4] = [0xfebb7bfd6abc998d, 0x545e82399f219976, 0x467b9e3e6746155f, 0xfec4c80d3d7716a3];
 
 /// Owner name of the ABI note, NUL-terminated as ELF requires.
 pub const DW_ABI_NOTE_NAME: [u8; 9] = *b"Deepwyrm\0";
@@ -683,6 +683,9 @@ pub const DW_OBJECT_INFO_TASK_STATE_V1: u32 = 65537;
 /// Typed object_get_info topic for a TaskGroup's MEMORY_PAGES limit, usage and headroom; free frames only on the root TaskGroup.
 pub const DW_OBJECT_INFO_TASK_GROUP_MEMORY_V1: u32 = 65538;
 
+/// Typed object_get_info topic for a TaskGroup's pool refusals: first touches refused by this group as a pool, not as the toucher's own limit, or, on the root TaskGroup, for want of a free frame.
+pub const DW_OBJECT_INFO_TASK_GROUP_PRESSURE_V1: u32 = 65539;
+
 /// Typed object_get_info topic for exact logical MemoryObject byte size.
 pub const DW_OBJECT_INFO_MEMORY_OBJECT_V1: u32 = 131073;
 
@@ -851,7 +854,7 @@ pub const DW_SYSCALL_THREAD_TERMINATE: DwSyscallId = DwSyscallId(0x00010023);
 /// Set the calling thread's FS base, its user thread pointer. fs_base must be a lower-half canonical address (below 0x0000800000000000) or DW_STATUS_INVALID_ARGUMENT is returned. The value stays with the thread across preemption and migration; a new thread starts with FS base 0. GS is never user-settable.
 pub const DW_SYSCALL_THREAD_SET_FS_BASE: DwSyscallId = DwSyscallId(0x00010024);
 
-/// Create a zero-filled page-backed MemoryObject with an immutable size. Zero, unaligned, or overflowing byte_len and unknown flags are INVALID_ARGUMENT; with DW_MEMORY_OBJECT_CREATE_FLAG_ON_DEMAND, byte_len above 2^36 pages is INVALID_ARGUMENT; inaccessible output storage is BAD_ADDRESS; backing exhaustion is NO_MEMORY. Requested rights must be nonzero, known, and object-compatible, and failure publishes no handle.
+/// Create a zero-filled page-backed MemoryObject with an immutable size. Zero, unaligned, or overflowing byte_len and unknown flags are INVALID_ARGUMENT; with DW_MEMORY_OBJECT_CREATE_FLAG_ON_DEMAND, byte_len above 2^36 pages is INVALID_ARGUMENT; inaccessible output storage is BAD_ADDRESS; a create that finds no frames for its backing is NO_RESOURCES and may pass later, once owed finalization frees frames; NO_MEMORY is only an on-demand byte_len of more pages than the machine has usable frames, which never passes later. Requested rights must be nonzero, known, and object-compatible, and failure publishes no handle.
 pub const DW_SYSCALL_MEMORY_OBJECT_CREATE: DwSyscallId = DwSyscallId(0x00020001);
 
 /// Give every page of the page-aligned range [offset, offset + byte_len) of an on-demand MemoryObject a zeroed frame now, charged as a touch is (DW2 M6). Returns NO_RESOURCES when the creator's MEMORY_PAGES quota is spent and NO_MEMORY when frames run out; pages committed before the failure stay committed. Zero, unaligned, or overflowing ranges, and ranges beyond the object, are INVALID_ARGUMENT. On an object that is not on demand it succeeds and changes nothing.
@@ -1373,6 +1376,26 @@ pub struct DwTaskGroupMemoryInfoV1 {
 
 pub const DW_TASK_GROUP_MEMORY_INFO_V1_SIZE: u32 = 48;
 
+/// A TaskGroup's pool refusals (DW2 M9): first touches it refused as a pool, which wait by faulting again for at most a grace from the start of their episode, and on the root TaskGroup touches that found no free frame. An episode opens at a refusal when none is open and ends when refusals stop for longer than a quiet gap. A snapshot.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct DwTaskGroupPressureInfoV1 {
+    /// Byte size of this structure.
+    pub size: u32,
+    /// Structure version; set to one.
+    pub version: u32,
+    /// Pool refusals at this group since it was created.
+    pub refusals: u64,
+    /// Age of the open episode in nanoseconds, at least one while one is open; zero when none is open.
+    pub waiting_ns: u64,
+    /// Pool refusals past the grace, which ended the touching Process.
+    pub expired: u64,
+    /// Reserved; must be zero.
+    pub reserved: u64,
+}
+
+pub const DW_TASK_GROUP_PRESSURE_INFO_V1_SIZE: u32 = 40;
+
 /// Read-only Interrupt source, lifecycle, parent-resource, and bounded pending-state information.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -1855,6 +1878,14 @@ mod generated_layout_tests {
         assert_eq!(offset_of!(DwTaskGroupMemoryInfoV1, headroom), 24);
         assert_eq!(offset_of!(DwTaskGroupMemoryInfoV1, free_pages), 32);
         assert_eq!(offset_of!(DwTaskGroupMemoryInfoV1, reserved), 40);
+        assert_eq!(size_of::<DwTaskGroupPressureInfoV1>(), 40);
+        assert_eq!(align_of::<DwTaskGroupPressureInfoV1>(), 8);
+        assert_eq!(offset_of!(DwTaskGroupPressureInfoV1, size), 0);
+        assert_eq!(offset_of!(DwTaskGroupPressureInfoV1, version), 4);
+        assert_eq!(offset_of!(DwTaskGroupPressureInfoV1, refusals), 8);
+        assert_eq!(offset_of!(DwTaskGroupPressureInfoV1, waiting_ns), 16);
+        assert_eq!(offset_of!(DwTaskGroupPressureInfoV1, expired), 24);
+        assert_eq!(offset_of!(DwTaskGroupPressureInfoV1, reserved), 32);
         assert_eq!(size_of::<DwInterruptInfoV1>(), 64);
         assert_eq!(align_of::<DwInterruptInfoV1>(), 8);
         assert_eq!(offset_of!(DwInterruptInfoV1, size), 0);
@@ -2130,6 +2161,7 @@ mod generated_layout_tests {
         assert_eq!(DW_OBJECT_INFO_BASIC_V1, 1);
         assert_eq!(DW_OBJECT_INFO_TASK_STATE_V1, 65537);
         assert_eq!(DW_OBJECT_INFO_TASK_GROUP_MEMORY_V1, 65538);
+        assert_eq!(DW_OBJECT_INFO_TASK_GROUP_PRESSURE_V1, 65539);
         assert_eq!(DW_OBJECT_INFO_MEMORY_OBJECT_V1, 131073);
         assert_eq!(DW_OBJECT_INFO_DEVICE_RESOURCE_V1, 196609);
         assert_eq!(DW_OBJECT_INFO_INTERRUPT_V1, 196610);
