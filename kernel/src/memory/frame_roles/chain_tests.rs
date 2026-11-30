@@ -276,20 +276,14 @@ fn a_single_run_backing_resolves_through_the_same_walk() {
 }
 
 #[test]
-#[allow(unsafe_code, reason = "metadata-only boot module and BAR imports")]
-fn external_backings_are_one_run_and_a_module_is_read_only() {
+#[allow(unsafe_code, reason = "metadata-only BAR imports")]
+fn external_backings_are_one_run() {
     let mut roles = manager(16);
-    let module = PhysicalRange::new(0x10_0000, 2 * PAGE).unwrap();
+    let wide = PhysicalRange::new(0x10_0000, 2 * PAGE).unwrap();
     // SAFETY: metadata-only host model with disjoint synthetic provenance.
-    let module = unsafe { roles.import_immutable_module(module, 0) }.unwrap();
-    assert_eq!(
-        roles
-            .object_segments(module.identity(), 0, PAGE, true)
-            .err(),
-        Some(FrameRoleError::ReadOnlyBacking)
-    );
+    let wide = unsafe { roles.import_device_mmio(wide) }.unwrap();
     let page = roles
-        .resolve_object_page(module.identity(), PAGE, false)
+        .resolve_object_page(wide.identity(), PAGE, false)
         .unwrap();
     assert_eq!(page.physical_start, 0x10_0000 + PAGE);
     let bar = PhysicalRange::new(0x20_0000, PAGE).unwrap();
@@ -498,11 +492,11 @@ fn a_backing_whose_later_zeroing_step_fails_is_cancelled_whole() {
 /// DW2 §12.6 item 2: the object paths read a head through `head_kind_at`
 /// and a run through `chain_at`, and keep every error of the full record
 /// read, in the same order: the offset first, then the identity (foreign,
-/// then stale), then the role, then a writable use of a module.
+/// then stale), then the role.
 #[test]
 #[allow(
     unsafe_code,
-    reason = "metadata-only boot module and BAR imports, and a host-model zeroing attestation"
+    reason = "metadata-only BAR imports, and a host-model zeroing attestation"
 )]
 fn the_object_paths_keep_their_errors_and_their_order() {
     let mut roles = manager(64);
@@ -597,31 +591,28 @@ fn the_object_paths_keep_their_errors_and_their_order() {
         Some(FrameRoleError::WrongRole)
     );
 
-    // External heads: a module is a chain of its one run, read-only; a
-    // module or a BAR named as a run of another chain is refused, and
-    // neither is released as a chain.
-    let module = PhysicalRange::new(0x100_0000, PAGE).unwrap();
+    // External heads: a BAR is a chain of its one run; a BAR named as a
+    // run of another chain is refused, and none is released as a chain.
+    let other_bar = PhysicalRange::new(0x100_0000, PAGE).unwrap();
     // SAFETY: metadata-only host model with disjoint synthetic provenance.
-    let module = unsafe { roles.import_immutable_module(module, 0) }.unwrap();
+    let other_bar = unsafe { roles.import_device_mmio(other_bar) }.unwrap();
     let bar = PhysicalRange::new(0x200_0000, PAGE).unwrap();
     // SAFETY: as above.
     let bar = unsafe { roles.import_device_mmio(bar) }.unwrap();
+    // The offset is checked first.
     assert_eq!(
-        roles.resolve_object_page(module.identity(), 0, true).err(),
-        Some(FrameRoleError::ReadOnlyBacking)
-    );
-    // The offset is still checked first.
-    assert_eq!(
-        roles.resolve_object_page(module.identity(), 1, true).err(),
+        roles
+            .resolve_object_page(other_bar.identity(), 1, true)
+            .err(),
         Some(FrameRoleError::WrongRole)
     );
     assert_eq!(
         roles
-            .object_segments(module.identity(), 1, PAGE, true)
+            .object_segments(other_bar.identity(), 1, PAGE, true)
             .err(),
         Some(FrameRoleError::WrongRole)
     );
-    for external in [module.identity().0, bar.identity().0] {
+    for external in [other_bar.identity().0, bar.identity().0] {
         assert_eq!(
             roles
                 .chain_run(head.0, external, 0, ChainState::Backing)
@@ -650,7 +641,7 @@ fn the_object_paths_keep_their_errors_and_their_order() {
     // A cursor aimed at a run of another role, or at an external backing,
     // restarts from its head and resolves the head's own page.
     let own = segments(&roles, &grant)[0];
-    for aimed_at in [plain_identity, module.identity().0, bar.identity().0] {
+    for aimed_at in [plain_identity, other_bar.identity().0, bar.identity().0] {
         let mut aimed = BackingCursor::new(head);
         aimed.run = aimed_at;
         let resolved = roles.resolve_at(&mut aimed, 0, true).unwrap();

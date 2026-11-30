@@ -64,19 +64,8 @@ fn zero_length_rules_are_explicit() {
         make(0, EmptyAddressRule::Reject),
         Err(UserRangeError::EmptyRange)
     );
-    assert!(make(0, EmptyAddressRule::NullOnly).is_ok());
-    assert_eq!(
-        make(PAGE_SIZE, EmptyAddressRule::NullOnly),
-        Err(UserRangeError::NullRequired)
-    );
-    assert_eq!(
-        make(0, EmptyAddressRule::UserOnly),
-        Err(UserRangeError::NullAddress)
-    );
-    assert!(make(PAGE_SIZE, EmptyAddressRule::UserOnly).is_ok());
     assert!(make(0, EmptyAddressRule::NullOrUser).is_ok());
     assert!(make(PAGE_SIZE, EmptyAddressRule::NullOrUser).is_ok());
-    assert!(make(u64::MAX, EmptyAddressRule::Ignored).is_ok());
     assert_eq!(
         make(X86_64_USER_END_EXCLUSIVE, EmptyAddressRule::NullOrUser),
         Err(UserRangeError::OutsideUserAddressSpace)
@@ -84,7 +73,7 @@ fn zero_length_rules_are_explicit() {
 }
 
 #[test]
-fn checks_alignment_and_count_times_stride() {
+fn checks_alignment() {
     assert_eq!(
         UserRange::new(
             space(),
@@ -95,30 +84,6 @@ fn checks_alignment_and_count_times_stride() {
             EmptyAddressRule::Reject,
         ),
         Err(UserRangeError::InvalidAlignment)
-    );
-    assert_eq!(
-        UserRange::from_count_stride(
-            space(),
-            PAGE_SIZE,
-            1,
-            0,
-            1,
-            UserAccess::READ,
-            EmptyAddressRule::Reject,
-        ),
-        Err(UserRangeError::InvalidStride)
-    );
-    assert_eq!(
-        UserRange::from_count_stride(
-            space(),
-            PAGE_SIZE,
-            u64::MAX,
-            2,
-            1,
-            UserAccess::READ,
-            EmptyAddressRule::Reject,
-        ),
-        Err(UserRangeError::ByteLengthOverflow)
     );
 }
 

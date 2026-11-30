@@ -213,6 +213,7 @@ impl<const SLOTS: usize> AddressRegion<SLOTS> {
     /// This is the `flags = 0` allocator-chosen placement path. It advances
     /// only past existing mappings, so it considers no more than `SLOTS`
     /// occupied intervals and never searches page-by-page.
+    #[cfg(test)]
     #[allow(
         clippy::too_many_arguments,
         reason = "the allocator-chosen variant intentionally mirrors the explicit fixed-map authority contract"

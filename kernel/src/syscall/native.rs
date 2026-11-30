@@ -1519,8 +1519,10 @@ pub(crate) trait NativeQuantumExpiry {
 
 /// The publisher of a runtime that arms no quantum: every expiry is stale.
 /// Zero-sized, so its binding needs no storage.
+#[cfg(test)]
 pub(crate) struct NoQuantumExpiry;
 
+#[cfg(test)]
 impl NativeQuantumExpiry for NoQuantumExpiry {
     fn publish_quantum_expiry(
         &mut self,
@@ -1617,6 +1619,7 @@ impl FaultPass {
     }
 
     /// `Some` exactly when [`Self::outcome`] returns to the program.
+    #[cfg(test)]
     pub(crate) const fn returning(&self) -> Option<FaultReturn> {
         self.returning
     }

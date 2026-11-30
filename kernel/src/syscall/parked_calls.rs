@@ -91,6 +91,7 @@ impl<C, const THREADS: usize> ParkedCalls<C, THREADS> {
             .any(|(owner, _)| *owner == thread)
     }
 
+    #[cfg(test)]
     pub(crate) const fn parked(&self) -> usize {
         self.parked
     }

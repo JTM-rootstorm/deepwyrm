@@ -173,7 +173,7 @@ fn pages(start: u64, count: u64) -> PageRange {
 
 /// One role of every kind, with owners and parents of `roles`' domain and
 /// links at their limits.
-fn every_role(roles: &TestManager) -> [FrameRole; 21] {
+fn every_role(roles: &TestManager) -> [FrameRole; 20] {
     let owner = TableOwnerKey {
         domain: roles.domain,
         raw: u64::MAX,
@@ -219,9 +219,6 @@ fn every_role(roles: &TestManager) -> [FrameRole; 21] {
         FrameRole::External(ExternalFrameRole::KernelImage {
             segment: KernelImageSegment::WritableData,
         }),
-        FrameRole::ExternalImmutableModule {
-            module_index: u32::MAX,
-        },
         FrameRole::ExternalDeviceMmio,
         FrameRole::RoleTableStorage,
         FrameRole::IndexRoot(IndexRootLink {
@@ -935,12 +932,6 @@ fn expected_readers(record: Option<RoleRecord>) -> Readers {
         FrameRole::ExternalDeviceMmio => {
             (HeadKind::DeviceMmio, chain(ChainSource::Device), None, None)
         }
-        FrameRole::ExternalImmutableModule { .. } => (
-            HeadKind::ImmutableModule,
-            chain(ChainSource::Module),
-            None,
-            None,
-        ),
         FrameRole::IndexRoot(link) => (HeadKind::IndexRoot, None, Some((range, link)), None),
         FrameRole::IndexNode(link) => (
             HeadKind::Other,

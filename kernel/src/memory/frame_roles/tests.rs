@@ -492,7 +492,7 @@ fn architecture_bootstrap_grant_retains_exact_low_page_ownership() {
     unsafe_code,
     reason = "the test supplies synthetic boot-provenance attestations"
 )]
-fn external_roles_are_disjoint_and_immutable_backing_is_read_only() {
+fn external_roles_are_disjoint() {
     let mut roles = manager(BASE_PAGE_SIZE, 4);
     let transition = PhysicalRange::new(0x20_000, BASE_PAGE_SIZE).unwrap();
     // SAFETY: the synthetic external range is disjoint from the allocator.
@@ -574,28 +574,22 @@ fn external_roles_are_disjoint_and_immutable_backing_is_read_only() {
         ))
     );
 
-    let module_range = PhysicalRange::new(0x24_000, BASE_PAGE_SIZE + 1).unwrap();
-    // SAFETY: the synthetic immutable range is page-aligned, initialized,
-    // and disjoint from both the allocator and transition role.
-    let module = unsafe { roles.import_immutable_module(module_range, 7) }.unwrap();
-    assert_eq!(module.byte_len(), BASE_PAGE_SIZE * 2);
+    let bar_range = PhysicalRange::new(0x24_000, BASE_PAGE_SIZE * 2).unwrap();
+    // SAFETY: the synthetic BAR range is page-aligned and disjoint from both
+    // the allocator and transition role.
+    let bar = unsafe { roles.import_device_mmio(bar_range) }.unwrap();
+    assert_eq!(bar.byte_len(), BASE_PAGE_SIZE * 2);
     assert_eq!(
         roles
-            .object_segments(module.identity(), 0, module.byte_len(), false)
+            .object_segments(bar.identity(), 0, bar.byte_len(), true)
             .map(|_| ()),
         Ok(())
     );
-    assert_eq!(
-        roles
-            .object_segments(module.identity(), 0, module.byte_len(), true)
-            .map(|_| ()),
-        Err(FrameRoleError::ReadOnlyBacking)
-    );
-    let error = roles.cancel_object_backing(module).unwrap_err();
+    let error = roles.cancel_object_backing(bar).unwrap_err();
     assert_eq!(error.error(), FrameRoleError::WrongRole);
     assert!(matches!(
         error.into_grant().kind(),
-        ObjectBackingKind::ImmutableModule { module_index: 7 }
+        ObjectBackingKind::DeviceMmio
     ));
     assert_eq!(roles.check_invariants(), Ok(()));
 }
@@ -882,10 +876,10 @@ fn owns_any_covers_allocator_candidates_and_role_records() {
     assert!(roles.owns_any(page(0x10_0000)));
     assert!(roles.owns_any(page(0x10_f000)));
     assert!(!roles.owns_any(page(0x11_0000)));
-    // A module imported outside the allocator is owned from then on.
-    let module = PhysicalRange::new(0x20_0000, 2 * BASE_PAGE_SIZE).unwrap();
+    // A BAR imported outside the allocator is owned from then on.
+    let bar = PhysicalRange::new(0x20_0000, 2 * BASE_PAGE_SIZE).unwrap();
     // SAFETY: a metadata-only host model with disjoint synthetic provenance.
-    unsafe { roles.import_immutable_module(module, 0) }.unwrap();
+    unsafe { roles.import_device_mmio(bar) }.unwrap();
     assert!(roles.owns_any(page(0x20_1000)));
     assert!(!roles.owns_any(page(0x20_2000)));
     // A sub-page range covering an owned page is owned.

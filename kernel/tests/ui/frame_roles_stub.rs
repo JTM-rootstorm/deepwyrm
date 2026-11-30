@@ -11,7 +11,6 @@ pub(crate) mod frame_roles {
     #[derive(Clone, Copy, Debug, Eq, PartialEq)]
     pub(crate) enum ObjectBackingKind {
         AllocatorOwned,
-        ImmutableModule { module_index: u32 },
         DeviceMmio,
         OnDemand,
         AllocatorIndexed,

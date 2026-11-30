@@ -56,9 +56,6 @@ pub(crate) enum SchedulerError {
     StaleIdleAccounting,
     QuantumUnavailable,
     StaleQuantum,
-    PreemptionDisabled,
-    PreemptionDepthOverflow,
-    PreemptionDepthUnderflow,
 }
 
 /// Fixed DW1 normal-class quantum. This is internal policy, not ABI.
@@ -85,6 +82,7 @@ impl SchedulerQuantumTicket {
         self.cpu
     }
 
+    #[cfg(test)]
     pub(crate) const fn thread(self) -> ThreadKey {
         self.thread
     }
@@ -104,7 +102,8 @@ impl SchedulerQuantumTicket {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum SchedulerPreemptionDecision {
-    /// The exact request remains pending until the checked depth reaches zero.
+    /// The exact request remains pending while a block is being prepared or
+    /// a suspended continuation is still owned by this CPU.
     Deferred,
     /// The request was consumed, but no eligible local peer existed. For a
     /// wake preemption the ticket is the current quantum, which stays armed.
@@ -125,7 +124,6 @@ pub(crate) struct SchedulerPreemptionSnapshot {
     pub(crate) running: Option<SchedulerExecutionClaim>,
     pub(crate) quantum: Option<SchedulerQuantumTicket>,
     pub(crate) request: Option<SchedulerQuantumTicket>,
-    pub(crate) preemption_disable_depth: u32,
     pub(crate) counters: SchedulerCounters,
 }
 
@@ -174,10 +172,6 @@ pub(crate) struct BlockWakeKey {
 }
 
 impl BlockWakeKey {
-    pub(crate) const fn token(self) -> u64 {
-        self.token
-    }
-
     pub(crate) const fn thread(self) -> ThreadKey {
         self.thread
     }
@@ -202,6 +196,7 @@ impl BlockReservation {
 #[derive(Debug)]
 pub(crate) struct BlockReservationFailure {
     error: SchedulerError,
+    #[cfg(test)]
     reservation: BlockReservation,
 }
 
@@ -210,6 +205,7 @@ impl BlockReservationFailure {
         self.error
     }
 
+    #[cfg(test)]
     pub(crate) fn into_reservation(self) -> BlockReservation {
         self.reservation
     }
@@ -217,15 +213,21 @@ impl BlockReservationFailure {
 
 #[must_use = "blocked scheduler ownership must be transferred to a waiter registration or explicitly woken"]
 #[derive(Debug)]
+#[allow(
+    dead_code,
+    reason = "only host tests build a BlockToken; the compile-fail fixture kernel/tests/ui/f11_block_token_clone.rs names the type to prove it is not Clone"
+)]
 pub(crate) struct BlockToken {
     key: BlockWakeKey,
 }
 
 impl BlockToken {
+    #[cfg(test)]
     pub(crate) const fn wake_key(&self) -> BlockWakeKey {
         self.key
     }
 
+    #[cfg(test)]
     pub(crate) const fn into_wake_key(self) -> BlockWakeKey {
         self.key
     }
@@ -274,14 +276,17 @@ pub(crate) struct SchedulerWakePublication {
 }
 
 impl SchedulerWakePublication {
+    #[cfg(test)]
     pub(crate) const fn target(self) -> SchedulerCpuId {
         self.runnable.target()
     }
 
+    #[cfg(test)]
     pub(crate) const fn source(self) -> SchedulerCpuId {
         self.source
     }
 
+    #[cfg(test)]
     pub(crate) const fn generation(self) -> u64 {
         self.generation
     }
@@ -307,14 +312,17 @@ impl SchedulerCompletedSwitch {
         self.runnable_publication
     }
 
+    #[cfg(test)]
     pub(crate) const fn generation(self) -> u64 {
         self.generation
     }
 
+    #[cfg(test)]
     pub(crate) const fn incoming_claim(self) -> Option<SchedulerExecutionClaim> {
         self.incoming_claim
     }
 
+    #[cfg(test)]
     pub(crate) const fn involuntary_preemption(self) -> bool {
         self.involuntary_preemption
     }
@@ -358,6 +366,7 @@ impl SchedulerDispatch {
         self.decision
     }
 
+    #[cfg(test)]
     pub(crate) const fn migration(self) -> Option<SchedulerMigrationRecord> {
         self.migration
     }
@@ -374,50 +383,14 @@ impl SchedulerIdleDispatch {
         self.decision
     }
 
+    #[cfg(test)]
     pub(crate) const fn migration(self) -> Option<SchedulerMigrationRecord> {
         self.migration
     }
 }
 
-/// Fixture migration exclusions use the same fixed reason ordering
-/// as the DW1-A contract. They are absent from ordinary production kernels.
-#[cfg(test)]
-#[allow(
-    dead_code,
-    reason = "the fixed rejection code set is validated across the scheduler fixtures"
-)]
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-#[repr(u8)]
-pub(crate) enum SchedulerMigrationRejectionReason {
-    Running = 0x01,
-    BlockPreparing = 0x02,
-    ContinuationBound = 0x03,
-    ExecutionPinned = 0x04,
-    ScratchPinned = 0x05,
-    RootSwitching = 0x06,
-    StopPending = 0x07,
-    RendezvousPending = 0x08,
-    Terminal = 0x09,
-    NotRevalidatable = 0x0a,
-}
-
-#[cfg(test)]
-impl SchedulerMigrationRejectionReason {
-    pub(crate) const fn code(self) -> u8 {
-        self as u8
-    }
-}
-
-#[cfg(test)]
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) struct SchedulerMigrationRejection {
-    pub(crate) thread: ThreadKey,
-    pub(crate) execution_generation: u64,
-    pub(crate) cpu: SchedulerCpuId,
-    pub(crate) reason: SchedulerMigrationRejectionReason,
-}
-
 impl RunnablePublication {
+    #[cfg(test)]
     pub(crate) const fn target(self) -> SchedulerCpuId {
         self.target
     }
@@ -441,6 +414,7 @@ pub(crate) enum IdleScheduleDecision {
 #[derive(Debug)]
 pub(crate) struct SchedulerReservationFailure {
     error: SchedulerError,
+    #[cfg(test)]
     reservation: SchedulerReservation,
 }
 
@@ -449,6 +423,7 @@ impl SchedulerReservationFailure {
         self.error
     }
 
+    #[cfg(test)]
     pub(crate) fn into_reservation(self) -> SchedulerReservation {
         self.reservation
     }
@@ -470,8 +445,6 @@ struct QueueEntry {
     enqueue_generation: u64,
     migration_generation: u64,
     migration_eligibility_generation: u64,
-    #[cfg(test)]
-    migration_exclusion: Option<SchedulerMigrationRejectionReason>,
     ready_at_ns: Option<u64>,
     /// Unused quantum kept when this Thread blocked (D8); zero when none. A
     /// wake places a Thread holding some ahead of every Runnable Thread that
@@ -482,12 +455,14 @@ struct QueueEntry {
     retained_quantum_ns: u64,
 }
 
+#[cfg(test)]
 const SCHEDULER_TRACE_CAPACITY: usize = 64;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum SchedulerTraceKind {
     Runnable,
     Dispatch,
+    #[cfg(test)]
     Yield,
     Block,
     Wake,
@@ -572,6 +547,7 @@ pub(crate) struct SchedulerCounters {
 enum SchedulerEvent {
     ContextSwitch,
     VoluntaryBlock,
+    #[cfg(test)]
     VoluntaryYield,
     Wakeup,
     IdleEntry,
@@ -588,6 +564,7 @@ impl SchedulerCounters {
         let counter = match event {
             SchedulerEvent::ContextSwitch => &mut self.context_switches,
             SchedulerEvent::VoluntaryBlock => &mut self.voluntary_blocks,
+            #[cfg(test)]
             SchedulerEvent::VoluntaryYield => &mut self.voluntary_yields,
             SchedulerEvent::Wakeup => &mut self.wakeups,
             SchedulerEvent::IdleEntry => &mut self.idle_entries,
@@ -742,7 +719,6 @@ struct SchedulerState<const CAPACITY: usize> {
     /// follow-up). Valid only while that claim still runs with its quantum
     /// armed; anything else makes it stale and ignored.
     wake_preemption: [Option<RunningClaim>; H2_SCHEDULER_CPU_CAPACITY],
-    preemption_disable_depth: [u32; H2_SCHEDULER_CPU_CAPACITY],
     last_migration: Option<SchedulerMigrationRecord>,
     carrier_admission: CarrierAdmissionState,
     #[cfg(test)]
@@ -775,7 +751,6 @@ impl<const CAPACITY: usize> SchedulerState<CAPACITY> {
             dispatch_budget: [None; H2_SCHEDULER_CPU_CAPACITY],
             need_resched: [None; H2_SCHEDULER_CPU_CAPACITY],
             wake_preemption: [None; H2_SCHEDULER_CPU_CAPACITY],
-            preemption_disable_depth: [0; H2_SCHEDULER_CPU_CAPACITY],
             last_migration: None,
             carrier_admission: CarrierAdmissionState::new(),
             #[cfg(test)]
@@ -1006,24 +981,6 @@ impl<const CAPACITY: usize> SchedulerState<CAPACITY> {
         victim: SchedulerCpuId,
         target: SchedulerCpuId,
     ) -> bool {
-        self.entry_migratable_without_external_exclusion(entry, victim, target) && {
-            #[cfg(test)]
-            {
-                entry.migration_exclusion.is_none()
-            }
-            #[cfg(not(test))]
-            {
-                true
-            }
-        }
-    }
-
-    fn entry_migratable_without_external_exclusion(
-        &self,
-        entry: QueueEntry,
-        victim: SchedulerCpuId,
-        target: SchedulerCpuId,
-    ) -> bool {
         entry.state == SchedulerThreadState::Runnable
             && entry.target_cpu == victim
             && entry.token == 0
@@ -1048,25 +1005,6 @@ impl<const CAPACITY: usize> SchedulerState<CAPACITY> {
                 .iter()
                 .flatten()
                 .any(|suspended| suspended.thread == entry.thread)
-    }
-
-    /// Final revalidation shared by idle stealing and the
-    /// explicit migration-attempt fixture.  It runs under the scheduler lock;
-    /// a rejection exposes no partial move.
-    #[cfg(test)]
-    fn selector_migration_attempt(
-        &self,
-        entry: QueueEntry,
-        victim: SchedulerCpuId,
-        target: SchedulerCpuId,
-    ) -> Result<(), SchedulerMigrationRejectionReason> {
-        if !self.entry_migratable_without_external_exclusion(entry, victim, target) {
-            return Err(SchedulerMigrationRejectionReason::NotRevalidatable);
-        }
-        if let Some(exclusion) = entry.migration_exclusion {
-            return Err(exclusion);
-        }
-        Ok(())
     }
 
     fn claim_first_runnable_on(
@@ -1219,17 +1157,7 @@ impl<const CAPACITY: usize> SchedulerState<CAPACITY> {
             }
             let victim = SchedulerCpuId::new(victim_index).expect("bounded scheduler CPU index");
             let Some(index) = self.queue[..self.len].iter().position(|entry| {
-                entry.is_some_and(|entry| {
-                    #[cfg(test)]
-                    {
-                        self.selector_migration_attempt(entry, victim, target)
-                            .is_ok()
-                    }
-                    #[cfg(not(test))]
-                    {
-                        self.entry_migratable(entry, victim, target)
-                    }
-                })
+                entry.is_some_and(|entry| self.entry_migratable(entry, victim, target))
             }) else {
                 continue;
             };
@@ -1659,8 +1587,6 @@ impl<const CAPACITY: usize> CooperativeScheduler<CAPACITY> {
             enqueue_generation: 0,
             migration_generation: 0,
             migration_eligibility_generation: 0,
-            #[cfg(test)]
-            migration_exclusion: None,
             ready_at_ns: None,
             retained_quantum_ns: 0,
         })?;
@@ -1673,6 +1599,7 @@ impl<const CAPACITY: usize> CooperativeScheduler<CAPACITY> {
         })
     }
 
+    #[cfg(test)]
     pub(crate) fn commit(
         &self,
         reservation: SchedulerReservation,
@@ -1689,6 +1616,7 @@ impl<const CAPACITY: usize> CooperativeScheduler<CAPACITY> {
         if reservation.domain != state.domain {
             return Err(SchedulerReservationFailure {
                 error: SchedulerError::ForeignReservation,
+                #[cfg(test)]
                 reservation,
             });
         }
@@ -1700,18 +1628,26 @@ impl<const CAPACITY: usize> CooperativeScheduler<CAPACITY> {
         }) else {
             return Err(SchedulerReservationFailure {
                 error: SchedulerError::StaleReservation,
+                #[cfg(test)]
                 reservation,
             });
         };
         if state.queue[index].is_none_or(|entry| entry.state != SchedulerThreadState::Reserved) {
             return Err(SchedulerReservationFailure {
                 error: SchedulerError::StaleReservation,
+                #[cfg(test)]
                 reservation,
             });
         }
         let started_execution_generation = match state.mint_execution_generation() {
             Ok(generation) => generation,
-            Err(error) => return Err(SchedulerReservationFailure { error, reservation }),
+            Err(error) => {
+                return Err(SchedulerReservationFailure {
+                    error,
+                    #[cfg(test)]
+                    reservation,
+                });
+            }
         };
         let enqueue_generation = state.next_enqueue_generation;
         let next_enqueue_generation = enqueue_generation
@@ -1719,6 +1655,7 @@ impl<const CAPACITY: usize> CooperativeScheduler<CAPACITY> {
             .filter(|next| *next != 0)
             .ok_or(SchedulerReservationFailure {
                 error: SchedulerError::TokenExhausted,
+                #[cfg(test)]
                 reservation: SchedulerReservation {
                     domain: reservation.domain,
                     token: reservation.token,
@@ -1729,6 +1666,7 @@ impl<const CAPACITY: usize> CooperativeScheduler<CAPACITY> {
         let Some(target) = state.select_placement(reserved, requester) else {
             return Err(SchedulerReservationFailure {
                 error: SchedulerError::CarrierUnavailable,
+                #[cfg(test)]
                 reservation,
             });
         };
@@ -1738,6 +1676,7 @@ impl<const CAPACITY: usize> CooperativeScheduler<CAPACITY> {
             .filter(|next| *next != 0)
             .ok_or(SchedulerReservationFailure {
                 error: SchedulerError::TokenExhausted,
+                #[cfg(test)]
                 reservation: SchedulerReservation {
                     domain: reservation.domain,
                     token: reservation.token,
@@ -1747,7 +1686,11 @@ impl<const CAPACITY: usize> CooperativeScheduler<CAPACITY> {
         let mut accounting = state.accounting;
         if let Err(error) = accounting.increment_runnable(target) {
             state.reject_accounting(accounting, error);
-            return Err(SchedulerReservationFailure { error, reservation });
+            return Err(SchedulerReservationFailure {
+                error,
+                #[cfg(test)]
+                reservation,
+            });
         }
         let ready_at_ns = state.instrumentation_global_now_ns;
         let entry = state.queue[index]
@@ -1784,6 +1727,7 @@ impl<const CAPACITY: usize> CooperativeScheduler<CAPACITY> {
         if reservation.domain != state.domain {
             return Err(SchedulerReservationFailure {
                 error: SchedulerError::ForeignReservation,
+                #[cfg(test)]
                 reservation,
             });
         }
@@ -1796,6 +1740,7 @@ impl<const CAPACITY: usize> CooperativeScheduler<CAPACITY> {
         }) else {
             return Err(SchedulerReservationFailure {
                 error: SchedulerError::StaleReservation,
+                #[cfg(test)]
                 reservation,
             });
         };
@@ -1806,6 +1751,7 @@ impl<const CAPACITY: usize> CooperativeScheduler<CAPACITY> {
 
     /// Atomically claims the oldest local Runnable Thread, stealing at most
     /// one oldest eligible entry through one bounded cyclic victim scan.
+    #[cfg(test)]
     pub(crate) fn schedule_next_on(
         &self,
         cpu: SchedulerCpuId,
@@ -1900,6 +1846,7 @@ impl<const CAPACITY: usize> CooperativeScheduler<CAPACITY> {
         })
     }
 
+    #[cfg(test)]
     pub(crate) fn yield_current_on(
         &self,
         cpu: SchedulerCpuId,
@@ -1994,8 +1941,6 @@ impl<const CAPACITY: usize> CooperativeScheduler<CAPACITY> {
                 enqueue_generation,
                 migration_generation: 0,
                 migration_eligibility_generation: 0,
-                #[cfg(test)]
-                migration_exclusion: None,
                 ready_at_ns,
                 retained_quantum_ns: 0,
             })
@@ -2137,33 +2082,13 @@ impl<const CAPACITY: usize> CooperativeScheduler<CAPACITY> {
             }),
             quantum: state.quantum[cpu.index()],
             request: state.need_resched[cpu.index()],
-            preemption_disable_depth: state.preemption_disable_depth[cpu.index()],
             counters: state.accounting.cpu[cpu.index()],
         }
     }
 
-    pub(crate) fn preemption_disable_on(&self, cpu: SchedulerCpuId) -> Result<(), SchedulerError> {
-        let mut state = self.state.lock();
-        state.preemption_disable_depth[cpu.index()] = state.preemption_disable_depth[cpu.index()]
-            .checked_add(1)
-            .ok_or(SchedulerError::PreemptionDepthOverflow)?;
-        state.assert_invariants();
-        Ok(())
-    }
-
-    pub(crate) fn preemption_enable_on(&self, cpu: SchedulerCpuId) -> Result<bool, SchedulerError> {
-        let mut state = self.state.lock();
-        state.preemption_disable_depth[cpu.index()] = state.preemption_disable_depth[cpu.index()]
-            .checked_sub(1)
-            .ok_or(SchedulerError::PreemptionDepthUnderflow)?;
-        let ready =
-            state.preemption_disable_depth[cpu.index()] == 0 && state.reschedule_requested(cpu);
-        state.assert_invariants();
-        Ok(ready)
-    }
-
     /// [`Self::preempt_current_at`] without a clock sample: a Thread
     /// preempted by a wake keeps nothing.
+    #[cfg(test)]
     pub(crate) fn preempt_current_on(
         &self,
         cpu: SchedulerCpuId,
@@ -2202,10 +2127,7 @@ impl<const CAPACITY: usize> CooperativeScheduler<CAPACITY> {
             state.assert_invariants();
             return Err(SchedulerError::StaleQuantum);
         }
-        if state.preemption_disable_depth[cpu_index] != 0
-            || state.pending_block[cpu_index].is_some()
-            || state.suspended[cpu_index].is_some()
-        {
+        if state.pending_block[cpu_index].is_some() || state.suspended[cpu_index].is_some() {
             return Ok(SchedulerPreemptionDecision::Deferred);
         }
         // R4C: quantum expiry is the only recurring scheduling point a
@@ -2301,8 +2223,6 @@ impl<const CAPACITY: usize> CooperativeScheduler<CAPACITY> {
                 enqueue_generation,
                 migration_generation: 0,
                 migration_eligibility_generation: 0,
-                #[cfg(test)]
-                migration_exclusion: None,
                 ready_at_ns,
                 retained_quantum_ns,
             })
@@ -2398,12 +2318,14 @@ impl<const CAPACITY: usize> CooperativeScheduler<CAPACITY> {
         if reservation.key.domain != state.domain {
             return Err(BlockReservationFailure {
                 error: SchedulerError::ForeignBlockToken,
+                #[cfg(test)]
                 reservation,
             });
         }
         if reservation.key.cpu != cpu || state.pending_block[cpu.index()] != Some(reservation.key) {
             return Err(BlockReservationFailure {
                 error: SchedulerError::StaleBlockToken,
+                #[cfg(test)]
                 reservation,
             });
         }
@@ -2412,6 +2334,7 @@ impl<const CAPACITY: usize> CooperativeScheduler<CAPACITY> {
         Ok(())
     }
 
+    #[cfg(test)]
     pub(crate) fn commit_block_on(
         &self,
         cpu: SchedulerCpuId,
@@ -2434,6 +2357,7 @@ impl<const CAPACITY: usize> CooperativeScheduler<CAPACITY> {
         if reservation.key.domain != state.domain {
             return Err(BlockReservationFailure {
                 error: SchedulerError::ForeignBlockToken,
+                #[cfg(test)]
                 reservation,
             });
         }
@@ -2448,6 +2372,7 @@ impl<const CAPACITY: usize> CooperativeScheduler<CAPACITY> {
         {
             return Err(BlockReservationFailure {
                 error: SchedulerError::StaleBlockToken,
+                #[cfg(test)]
                 reservation,
             });
         }
@@ -2477,11 +2402,21 @@ impl<const CAPACITY: usize> CooperativeScheduler<CAPACITY> {
             .and_then(|()| accounting.increment(cpu, SchedulerEvent::ContextSwitch));
         if let Err(error) = accounting_result {
             state.reject_accounting(accounting, error);
-            return Err(BlockReservationFailure { error, reservation });
+            return Err(BlockReservationFailure {
+                error,
+                #[cfg(test)]
+                reservation,
+            });
         }
         let current = match state.claim_first_runnable_on(cpu) {
             Ok(current) => current,
-            Err(error) => return Err(BlockReservationFailure { error, reservation }),
+            Err(error) => {
+                return Err(BlockReservationFailure {
+                    error,
+                    #[cfg(test)]
+                    reservation,
+                });
+            }
         };
         state.pending_block[cpu_index] = None;
         let cleared_preemption = state.clear_preemption_on(cpu);
@@ -2514,8 +2449,6 @@ impl<const CAPACITY: usize> CooperativeScheduler<CAPACITY> {
                 enqueue_generation: 0,
                 migration_generation: 0,
                 migration_eligibility_generation: 0,
-                #[cfg(test)]
-                migration_exclusion: None,
                 ready_at_ns: None,
                 retained_quantum_ns,
             })
@@ -2543,6 +2476,7 @@ impl<const CAPACITY: usize> CooperativeScheduler<CAPACITY> {
         })
     }
 
+    #[cfg(test)]
     pub(crate) fn block_current_on(
         &self,
         cpu: SchedulerCpuId,
@@ -2560,6 +2494,7 @@ impl<const CAPACITY: usize> CooperativeScheduler<CAPACITY> {
     /// physically suspended continuation is still owned by one CPU. The
     /// caller must direct any idle-wake notification to that CPU until switch
     /// completion releases the continuation for ordinary FIFO acquisition.
+    #[cfg(test)]
     pub(crate) fn wake_with_affinity(
         &self,
         key: BlockWakeKey,
@@ -2672,6 +2607,7 @@ impl<const CAPACITY: usize> CooperativeScheduler<CAPACITY> {
         })
     }
 
+    #[cfg(test)]
     pub(crate) fn wake(&self, key: BlockWakeKey) -> Result<(), SchedulerError> {
         self.wake_with_affinity(key).map(|_| ())
     }
@@ -2717,6 +2653,7 @@ impl<const CAPACITY: usize> CooperativeScheduler<CAPACITY> {
     /// another Runnable Thread wins FIFO order, the returned decision names the
     /// physically-active suspended continuation as `previous` so the execution
     /// owner can save it before switching away.
+    #[cfg(test)]
     pub(crate) fn schedule_from_idle_on(
         &self,
         cpu: SchedulerCpuId,
@@ -2848,6 +2785,7 @@ impl<const CAPACITY: usize> CooperativeScheduler<CAPACITY> {
     /// call. Dropping the scheduler lock is a Release operation; a contender
     /// must subsequently acquire the same lock before it can claim the now
     /// unowned Runnable Thread and Acquire-load its continuation slot.
+    #[cfg(test)]
     pub(crate) fn complete_switch_on(
         &self,
         claim: SchedulerExecutionClaim,
@@ -3313,6 +3251,7 @@ impl<const CAPACITY: usize> CooperativeScheduler<CAPACITY> {
 
     /// Internal start identity for a committed-but-not-yet-first-dispatched
     /// Thread. It is intentionally not an ABI query.
+    #[cfg(test)]
     pub(crate) fn runnable_start_generation(&self, thread: ThreadKey) -> Option<u64> {
         let state = self.state.lock();
         state.queue[..state.len].iter().flatten().find_map(|entry| {
@@ -3384,105 +3323,10 @@ impl<const CAPACITY: usize> CooperativeScheduler<CAPACITY> {
         self.state.lock().last_migration
     }
 
-    #[cfg(test)]
-    pub(crate) fn set_migration_exclusion(
-        &self,
-        thread: ThreadKey,
-        execution_generation: u64,
-        exclusion: SchedulerMigrationRejectionReason,
-    ) -> Result<(), SchedulerError> {
-        let mut state = self.state.lock();
-        let len = state.len;
-        let Some(entry) = state.queue[..len]
-            .iter_mut()
-            .flatten()
-            .find(|entry| entry.thread == thread)
-        else {
-            return Err(SchedulerError::NotScheduled);
-        };
-        if execution_generation == 0
-            || entry.state != SchedulerThreadState::Runnable
-            || entry.started_execution_generation != execution_generation
-            || entry.migration_exclusion.is_some()
-        {
-            return Err(SchedulerError::StaleExecutionClaim);
-        }
-        entry.migration_exclusion = Some(exclusion);
-        state.assert_invariants();
-        Ok(())
-    }
-
-    #[cfg(test)]
-    /// Performs one fixture migration attempt through the same locked
-    /// candidate revalidation used by idle stealing.  A rejected attempt never
-    /// changes queue placement, accounting, or migration generations.
-    pub(crate) fn attempt_migration_revalidation_on(
-        &self,
-        target: SchedulerCpuId,
-        thread: ThreadKey,
-        execution_generation: u64,
-    ) -> Result<SchedulerMigrationRejection, SchedulerError> {
-        let state = self.state.lock();
-        let Some(entry) = state.queue[..state.len]
-            .iter()
-            .flatten()
-            .find(|entry| entry.thread == thread)
-        else {
-            return Err(SchedulerError::NotScheduled);
-        };
-        if execution_generation == 0 || entry.started_execution_generation != execution_generation {
-            return Err(SchedulerError::StaleExecutionClaim);
-        }
-        let victim = entry.target_cpu;
-        if victim == target {
-            return Err(SchedulerError::StaleExecutionClaim);
-        }
-        // `steal_oldest_for` calls the same predicate while holding this lock;
-        // the test-only exclusion makes this exact candidate reject at its
-        // final external-authority revalidation rather than moving it.
-        let reason = state
-            .selector_migration_attempt(*entry, victim, target)
-            .err()
-            .filter(|reason| *reason != SchedulerMigrationRejectionReason::NotRevalidatable)
-            .ok_or(SchedulerError::StaleExecutionClaim)?;
-        Ok(SchedulerMigrationRejection {
-            thread,
-            execution_generation,
-            cpu: target,
-            reason,
-        })
-    }
-
-    #[cfg(test)]
-    pub(crate) fn clear_migration_exclusion(
-        &self,
-        thread: ThreadKey,
-        execution_generation: u64,
-        exclusion: SchedulerMigrationRejectionReason,
-    ) -> Result<(), SchedulerError> {
-        let mut state = self.state.lock();
-        let len = state.len;
-        let Some(entry) = state.queue[..len]
-            .iter_mut()
-            .flatten()
-            .find(|entry| entry.thread == thread)
-        else {
-            return Err(SchedulerError::NotScheduled);
-        };
-        if entry.state != SchedulerThreadState::Runnable
-            || entry.started_execution_generation != execution_generation
-            || entry.migration_exclusion != Some(exclusion)
-        {
-            return Err(SchedulerError::StaleExecutionClaim);
-        }
-        entry.migration_exclusion = None;
-        state.assert_invariants();
-        Ok(())
-    }
-
     /// Supplies a sampled monotonic-active timestamp for the immediately
     /// following instrumented scheduler transition. Sampling remains outside
     /// scheduler authority; regression is rejected before publication.
+    #[cfg(test)]
     pub(crate) fn observe_instrumentation_time_on(
         &self,
         cpu: SchedulerCpuId,
@@ -3685,6 +3529,7 @@ impl<const CAPACITY: usize> CooperativeScheduler<CAPACITY> {
     // Temporary BSP adapters keep the pre-H2 target callers buildable while
     // the root integration lane migrates physical-current call sites.  They
     // must not be used after APs enter shared scheduling.
+    #[cfg(test)]
     pub(crate) fn schedule_next(&self) -> Result<ScheduleDecision, SchedulerError> {
         if let Some(suspended) = self.suspended_on_cpu(SchedulerCpuId::BOOTSTRAP) {
             return match self.schedule_from_idle(suspended)? {
@@ -3704,6 +3549,7 @@ impl<const CAPACITY: usize> CooperativeScheduler<CAPACITY> {
         self.schedule_next_on(SchedulerCpuId::BOOTSTRAP)
     }
 
+    #[cfg(test)]
     pub(crate) fn yield_current(
         &self,
         thread: ThreadKey,
@@ -3713,6 +3559,7 @@ impl<const CAPACITY: usize> CooperativeScheduler<CAPACITY> {
         Ok(decision)
     }
 
+    #[cfg(test)]
     pub(crate) fn prepare_block_current(
         &self,
         thread: ThreadKey,
@@ -3720,6 +3567,7 @@ impl<const CAPACITY: usize> CooperativeScheduler<CAPACITY> {
         self.prepare_block_current_on(SchedulerCpuId::BOOTSTRAP, thread)
     }
 
+    #[cfg(test)]
     pub(crate) fn cancel_block(
         &self,
         reservation: BlockReservation,
@@ -3727,6 +3575,7 @@ impl<const CAPACITY: usize> CooperativeScheduler<CAPACITY> {
         self.cancel_block_on(reservation.key.cpu, reservation)
     }
 
+    #[cfg(test)]
     pub(crate) fn commit_block(
         &self,
         reservation: BlockReservation,
@@ -3744,6 +3593,7 @@ impl<const CAPACITY: usize> CooperativeScheduler<CAPACITY> {
         Ok(decision)
     }
 
+    #[cfg(test)]
     pub(crate) fn block_current(
         &self,
         thread: ThreadKey,
@@ -3756,6 +3606,7 @@ impl<const CAPACITY: usize> CooperativeScheduler<CAPACITY> {
         }
     }
 
+    #[cfg(test)]
     pub(crate) fn schedule_from_idle(
         &self,
         suspended: ThreadKey,
@@ -3767,6 +3618,7 @@ impl<const CAPACITY: usize> CooperativeScheduler<CAPACITY> {
         Ok(decision)
     }
 
+    #[cfg(test)]
     pub(crate) fn retire(&self, thread: ThreadKey) -> Result<ScheduleDecision, SchedulerError> {
         if self
             .running_cpu(thread)
@@ -3779,10 +3631,12 @@ impl<const CAPACITY: usize> CooperativeScheduler<CAPACITY> {
         Ok(decision)
     }
 
+    #[cfg(test)]
     pub(crate) fn current(&self) -> Option<ThreadKey> {
         self.current_on(SchedulerCpuId::BOOTSTRAP)
     }
 
+    #[cfg(test)]
     fn complete_bsp_model_switch(&self, decision: ScheduleDecision) -> Result<(), SchedulerError> {
         if let Some(previous) = decision.previous
             && decision.previous != decision.current
@@ -3798,6 +3652,7 @@ impl<const CAPACITY: usize> CooperativeScheduler<CAPACITY> {
         Ok(())
     }
 
+    #[cfg(test)]
     fn suspended_on_cpu(&self, cpu: SchedulerCpuId) -> Option<ThreadKey> {
         self.state.lock().suspended[cpu.index()].map(|suspended| suspended.thread)
     }

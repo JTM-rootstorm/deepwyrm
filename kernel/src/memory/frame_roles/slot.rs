@@ -19,7 +19,6 @@ impl StoredRole {
             | Self::TableCandidate { .. }
             | Self::PageTable { .. }
             | Self::External(_)
-            | Self::ExternalImmutableModule { .. }
             | Self::ExternalDeviceMmio
             | Self::RoleTableStorage
             | Self::IndexRoot(_)
@@ -41,7 +40,6 @@ impl StoredRole {
             | Self::TableCandidate { .. }
             | Self::PageTable { .. }
             | Self::External(_)
-            | Self::ExternalImmutableModule { .. }
             | Self::ExternalDeviceMmio
             | Self::RoleTableStorage
             | Self::IndexRoot(_)
@@ -65,7 +63,6 @@ impl StoredRole {
             | Self::RootCandidate { .. }
             | Self::TableCandidate { .. }
             | Self::External(_)
-            | Self::ExternalImmutableModule { .. }
             | Self::ExternalDeviceMmio
             | Self::RoleTableStorage
             | Self::IndexRoot(_)
@@ -89,7 +86,6 @@ impl StoredRole {
             | Self::RootCandidate { .. }
             | Self::TableCandidate { .. }
             | Self::External(_)
-            | Self::ExternalImmutableModule { .. }
             | Self::ExternalDeviceMmio
             | Self::RoleTableStorage
             | Self::IndexRoot(_)
@@ -104,9 +100,7 @@ impl StoredRole {
     #[inline]
     const fn is_dynamic(self) -> bool {
         match self {
-            Self::External(_) | Self::ExternalImmutableModule { .. } | Self::ExternalDeviceMmio => {
-                false
-            }
+            Self::External(_) | Self::ExternalDeviceMmio => false,
             Self::Free
             | Self::AllocatedUninitialized
             | Self::Zeroed
@@ -139,7 +133,6 @@ impl StoredRole {
             | Self::TableCandidate { .. }
             | Self::PageTable { .. }
             | Self::External(_)
-            | Self::ExternalImmutableModule { .. }
             | Self::ExternalDeviceMmio
             | Self::RoleTableStorage
             | Self::IndexRoot(_)
@@ -213,9 +206,6 @@ impl StoredRole {
                 panic!("a stored table below a PML4 has no parent table")
             }
             FrameRole::External(role) => Self::External(role),
-            FrameRole::ExternalImmutableModule { module_index } => {
-                Self::ExternalImmutableModule { module_index }
-            }
             FrameRole::ExternalDeviceMmio => Self::ExternalDeviceMmio,
             FrameRole::RoleTableStorage => Self::RoleTableStorage,
             FrameRole::IndexRoot(link) => Self::IndexRoot(link),
@@ -262,9 +252,6 @@ impl StoredRole {
                 }),
             },
             Self::External(role) => FrameRole::External(role),
-            Self::ExternalImmutableModule { module_index } => {
-                FrameRole::ExternalImmutableModule { module_index }
-            }
             Self::ExternalDeviceMmio => FrameRole::ExternalDeviceMmio,
             Self::RoleTableStorage => FrameRole::RoleTableStorage,
             Self::IndexRoot(link) => FrameRole::IndexRoot(link),
@@ -372,7 +359,6 @@ impl<const RANGE_CAPACITY: usize, const ROLE_CAPACITY: usize>
             | StoredRole::RootCandidate { .. }
             | StoredRole::TableCandidate { .. }
             | StoredRole::External(_)
-            | StoredRole::ExternalImmutableModule { .. }
             | StoredRole::ExternalDeviceMmio
             | StoredRole::RoleTableStorage
             | StoredRole::IndexRoot(_)
@@ -398,7 +384,6 @@ impl<const RANGE_CAPACITY: usize, const ROLE_CAPACITY: usize>
             | StoredRole::Root { .. }
             | StoredRole::PageTable { .. }
             | StoredRole::External(_)
-            | StoredRole::ExternalImmutableModule { .. }
             | StoredRole::ExternalDeviceMmio
             | StoredRole::RoleTableStorage
             | StoredRole::IndexRoot(_)
@@ -415,7 +400,6 @@ impl<const RANGE_CAPACITY: usize, const ROLE_CAPACITY: usize>
             StoredRole::ObjectBacking(_) => HeadKind::ObjectBacking,
             StoredRole::BackingAllocated(_) => HeadKind::BackingAllocated,
             StoredRole::ExternalDeviceMmio => HeadKind::DeviceMmio,
-            StoredRole::ExternalImmutableModule { .. } => HeadKind::ImmutableModule,
             StoredRole::IndexRoot(_) => HeadKind::IndexRoot,
             StoredRole::Free
             | StoredRole::AllocatedUninitialized
@@ -441,7 +425,6 @@ impl<const RANGE_CAPACITY: usize, const ROLE_CAPACITY: usize>
         let source = match entry.role {
             StoredRole::BackingAllocated(link) => ChainSource::Allocated(link),
             StoredRole::ObjectBacking(link) => ChainSource::Backing(link),
-            StoredRole::ExternalImmutableModule { .. } => ChainSource::Module,
             StoredRole::ExternalDeviceMmio => ChainSource::Device,
             StoredRole::Free
             | StoredRole::AllocatedUninitialized
@@ -481,7 +464,6 @@ impl<const RANGE_CAPACITY: usize, const ROLE_CAPACITY: usize>
             | StoredRole::Root { .. }
             | StoredRole::PageTable { .. }
             | StoredRole::External(_)
-            | StoredRole::ExternalImmutableModule { .. }
             | StoredRole::ExternalDeviceMmio
             | StoredRole::RoleTableStorage
             | StoredRole::IndexNode(_)
@@ -508,7 +490,6 @@ impl<const RANGE_CAPACITY: usize, const ROLE_CAPACITY: usize>
             | StoredRole::Root { .. }
             | StoredRole::PageTable { .. }
             | StoredRole::External(_)
-            | StoredRole::ExternalImmutableModule { .. }
             | StoredRole::ExternalDeviceMmio
             | StoredRole::RoleTableStorage
             | StoredRole::IndexRoot(_) => return None,
@@ -521,6 +502,7 @@ impl<const RANGE_CAPACITY: usize, const ROLE_CAPACITY: usize>
     }
 
     /// Slot `slot`, unpacked.
+    #[cfg(test)]
     #[inline]
     pub(super) fn slot_view(&self, slot: usize) -> SlotView {
         Self::unpack_slot(self.roles.as_slice()[slot], self.domain)
@@ -835,6 +817,7 @@ impl<const RANGE_CAPACITY: usize, const ROLE_CAPACITY: usize>
     /// spent, each once, and `free_slot_count` is its length. The root list
     /// reaches exactly the slots of PML4 level, each once. No owner has two
     /// slots on the root list.
+    #[cfg(test)]
     pub(super) fn check_slot_lists(&self) -> Result<(), FrameRoleError> {
         let slots = self.roles.as_slice();
         // A walk longer than the table has a cycle; a walk that visits only
@@ -938,7 +921,6 @@ impl<const RANGE_CAPACITY: usize, const ROLE_CAPACITY: usize>
             | StoredRole::TableCandidate { .. }
             | StoredRole::PageTable { .. }
             | StoredRole::External(_)
-            | StoredRole::ExternalImmutableModule { .. }
             | StoredRole::ExternalDeviceMmio
             | StoredRole::RoleTableStorage
             | StoredRole::IndexRoot(_)

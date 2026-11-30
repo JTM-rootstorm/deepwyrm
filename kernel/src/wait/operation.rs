@@ -1,6 +1,6 @@
 use crate::task::{
     BlockWakeKey, BlockedOperation, BlockedOperationError, BlockedOperationRegistry,
-    BlockedOperationWinner, ProcessKey, TaskAuthority, ThreadKey,
+    BlockedOperationWinner, TaskAuthority, ThreadKey,
 };
 use crate::time::DeadlineRegistration;
 
@@ -18,8 +18,6 @@ pub(crate) enum WaitOperationError {
 /// resume and terminal teardown cannot accidentally split cleanup authority.
 #[must_use = "suspended wait resources must be resumed or terminally discarded"]
 pub(crate) struct WaitOperation<OUTPUT> {
-    #[cfg_attr(not(test), allow(dead_code, reason = "read only by host tests"))]
-    process: ProcessKey,
     thread: ThreadKey,
     blocked: BlockedOperation<()>,
     output: OUTPUT,
@@ -28,24 +26,17 @@ pub(crate) struct WaitOperation<OUTPUT> {
 
 impl<OUTPUT> WaitOperation<OUTPUT> {
     pub(crate) fn new(
-        process: ProcessKey,
         thread: ThreadKey,
         blocked: BlockedOperation<()>,
         output: OUTPUT,
         deadline: Option<DeadlineRegistration>,
     ) -> Self {
         Self {
-            process,
             thread,
             blocked,
             output,
             deadline,
         }
-    }
-
-    #[cfg(test)]
-    pub(crate) const fn process(&self) -> ProcessKey {
-        self.process
     }
 
     #[cfg(test)]
@@ -106,7 +97,6 @@ impl<OUTPUT> WaitOperation<OUTPUT> {
         winner: BlockedOperationWinner,
     ) -> Result<(OUTPUT, Option<DeadlineRegistration>), BlockedOperationError> {
         let Self {
-            process: _,
             thread: _,
             blocked,
             output,
@@ -245,7 +235,7 @@ impl<OUTPUT, const CAPACITY: usize> Drop for WaitOperationRegistry<OUTPUT, CAPAC
 mod tests {
     use super::*;
     use crate::object::ObjectRegistry;
-    use crate::task::{BlockedOperationRegistry, CooperativeScheduler};
+    use crate::task::{BlockedOperationRegistry, CooperativeScheduler, ProcessKey};
     use deepwyrm_abi::{DW_OBJECT_TYPE_PROCESS, DW_OBJECT_TYPE_THREAD};
 
     fn keys() -> (
@@ -281,7 +271,7 @@ mod tests {
         let (process, thread, wake, blocked, blocked_registry) = keys();
         let mut tasks = TaskAuthority::<1, 1, 1, 1>::new();
         let mut registry = WaitOperationRegistry::<u32, 1>::new();
-        let mut first = Some(WaitOperation::new(process, thread, blocked, 7, None));
+        let mut first = Some(WaitOperation::new(thread, blocked, 7, None));
         registry
             .publish(&mut first)
             .unwrap_or_else(|_| panic!("first wait operation publishes"));
@@ -294,7 +284,7 @@ mod tests {
         let second_registry = BlockedOperationRegistry::<1>::new();
         let second_blocked =
             BlockedOperation::publish(&second_registry, process, thread, wake, ()).unwrap();
-        let mut rejected = Some(WaitOperation::new(process, thread, second_blocked, 9, None));
+        let mut rejected = Some(WaitOperation::new(thread, second_blocked, 9, None));
         assert_eq!(
             registry.publish(&mut rejected),
             Err(WaitOperationError::DuplicateThread)
@@ -312,7 +302,6 @@ mod tests {
         assert!(rejected_deadline.is_none());
 
         let operation = registry.take_wake(wake).unwrap();
-        assert_eq!(operation.process(), process);
         assert_eq!(operation.thread(), thread);
         assert_eq!(operation.wake_key(), wake);
         let (output, deadline) = operation
@@ -329,10 +318,10 @@ mod tests {
 
     #[test]
     fn terminal_take_consumes_exact_thread_resources() {
-        let (process, thread, wake, blocked, blocked_registry) = keys();
+        let (_, thread, wake, blocked, blocked_registry) = keys();
         let mut tasks = TaskAuthority::<1, 1, 1, 1>::new();
         let mut registry = WaitOperationRegistry::<u32, 2>::new();
-        let mut operation = Some(WaitOperation::new(process, thread, blocked, 11, None));
+        let mut operation = Some(WaitOperation::new(thread, blocked, 11, None));
         registry
             .publish(&mut operation)
             .unwrap_or_else(|_| panic!("wait operation publishes"));
@@ -353,9 +342,9 @@ mod tests {
 
     #[test]
     fn terminal_cleanup_accepts_a_preexisting_signal_winner() {
-        let (process, thread, wake, blocked, blocked_registry) = keys();
+        let (_, thread, wake, blocked, blocked_registry) = keys();
         let mut tasks = TaskAuthority::<1, 1, 1, 1>::new();
-        let operation = WaitOperation::new(process, thread, blocked, 0x33_u32, None);
+        let operation = WaitOperation::new(thread, blocked, 0x33_u32, None);
         let winner = BlockedOperationWinner::Signal {
             item_index: 2,
             observed: deepwyrm_abi::DwSignals(0x40),

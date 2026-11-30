@@ -5,11 +5,6 @@
 //! keys and short-lived mapping leases rather than physical addresses or
 //! independently constructible backing metadata.
 
-#![allow(
-    dead_code,
-    reason = "DW0-C/D4 expose memory-object and lease authority ahead of DW0-D5/E service and syscall consumers"
-)]
-
 use super::address_region::{AddressSpaceKey, RegionKey, mint_authority_domain};
 use crate::handle::ResolvedHandle;
 use crate::memory::frame_roles::{
@@ -60,12 +55,14 @@ pub(crate) enum MemoryObjectError {
     InsufficientRights,
 }
 
+#[cfg(test)]
 #[derive(Debug, Eq, PartialEq)]
 pub(crate) struct MemoryObjectCreateError {
     error: MemoryObjectError,
     backing: ObjectBackingGrant,
 }
 
+#[cfg(test)]
 impl MemoryObjectCreateError {
     pub(crate) const fn error(&self) -> MemoryObjectError {
         self.error
@@ -100,6 +97,7 @@ pub(crate) struct MemoryObjectBinding {
 }
 
 impl MemoryObjectBinding {
+    #[cfg(test)]
     pub(crate) const fn key(&self) -> MemoryObjectKey {
         self.key
     }
@@ -116,12 +114,9 @@ pub(crate) struct MapAuthorizationCreateError {
 }
 
 impl MapAuthorizationCreateError {
+    #[cfg(test)]
     pub(crate) const fn error(&self) -> MemoryObjectError {
         self.error
-    }
-
-    pub(crate) fn into_resolved(self) -> ResolvedHandle {
-        self.resolved
     }
 
     pub(crate) fn release<const REGISTRY_OBJECTS: usize>(
@@ -147,6 +142,7 @@ impl MemoryObjectFinalizationError {
         self.error
     }
 
+    #[cfg(test)]
     pub(crate) fn into_final_release(self) -> FinalRelease {
         self.final_release
     }
@@ -176,6 +172,7 @@ impl MemoryObjectFinalization {
         (self.final_release, self.backing)
     }
 
+    #[cfg(test)]
     pub(crate) const fn backing_physical_start(&self) -> u64 {
         self.backing.physical_start()
     }
@@ -241,12 +238,6 @@ pub(crate) fn complete_memory_finalization<
                     "allocator-backed MemoryObject finalization lost typed backing authority: {error:?}"
                 );
             }
-        }
-        (MemoryObjectKind::ImmutableBootModule, ObjectBackingKind::ImmutableModule { .. }) => {
-            // External immutable module pages are deliberately not returned to
-            // the dynamic allocator. Consuming the typed grant retires only
-            // the logical MemoryObject payload.
-            let _retired_immutable_backing = backing;
         }
         (MemoryObjectKind::DeviceMmio, ObjectBackingKind::DeviceMmio) => {
             // The BAR's role is permanent; the grant goes back to the probe
@@ -332,11 +323,6 @@ impl MemoryProtection {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum MemoryObjectKind {
     PageBacked,
-    #[allow(
-        dead_code,
-        reason = "bootfs integration constructs immutable module objects after the DW0-C model gate"
-    )]
-    ImmutableBootModule,
     /// One whole PCI memory BAR (storage K3).
     DeviceMmio,
     /// Allocator RAM given page by page on first touch (DW2 M6 §8.3).
@@ -467,20 +453,13 @@ impl MemoryObjectInfo {
         self.logical_byte_len
     }
 
+    #[cfg(test)]
     pub(crate) const fn rounded_byte_len(self) -> u64 {
         self.rounded_byte_len
     }
 
     pub(crate) const fn kind(self) -> MemoryObjectKind {
         self.kind
-    }
-
-    #[allow(
-        dead_code,
-        reason = "callers use the object ceiling to audit authority before constructing a mapping request"
-    )]
-    pub(crate) const fn protection_ceiling(self) -> MemoryProtection {
-        self.protection_ceiling
     }
 }
 
@@ -534,10 +513,6 @@ impl MemoryObjectRange {
         self.object_offset
     }
 
-    #[allow(
-        dead_code,
-        reason = "the page-table publisher needs the validated range length without exposing allocator authority"
-    )]
     pub(crate) const fn byte_len(self) -> u64 {
         self.byte_len
     }
@@ -647,17 +622,8 @@ struct LeaseMetadata {
     address_space: AddressSpaceKey,
     region: RegionKey,
     object_slot: usize,
-    #[allow(
-        dead_code,
-        reason = "retained for lease provenance when the page-table publisher gains invalidation auditing"
-    )]
     range: MemoryObjectRange,
     protection: MemoryProtection,
-    #[allow(
-        dead_code,
-        reason = "retained source authority prevents future replacement paths from widening a lease"
-    )]
-    mapping_authority: CapturedMappingAuthority,
 }
 
 struct LeaseRecord {
@@ -1015,16 +981,10 @@ impl<const OBJECTS: usize, const LEASES: usize> MemoryObjectAuthority<OBJECTS, L
             (
                 MemoryObjectKind::PageBacked,
                 ObjectBackingKind::AllocatorOwned | ObjectBackingKind::AllocatorIndexed
-            ) | (
-                MemoryObjectKind::ImmutableBootModule,
-                ObjectBackingKind::ImmutableModule { .. }
             ) | (MemoryObjectKind::DeviceMmio, ObjectBackingKind::DeviceMmio)
                 | (MemoryObjectKind::OnDemand, ObjectBackingKind::OnDemand)
         ) {
             return Err(MemoryObjectError::BackingKind);
-        }
-        if matches!(kind, MemoryObjectKind::ImmutableBootModule) && protection_ceiling.writable() {
-            return Err(MemoryObjectError::ProtectionCeiling);
         }
         // Device registers are never code, and their exact size is the BAR's.
         if matches!(kind, MemoryObjectKind::DeviceMmio)

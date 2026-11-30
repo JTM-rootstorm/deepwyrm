@@ -364,8 +364,7 @@ impl<const RANGE_CAPACITY: usize, const ROLE_CAPACITY: usize>
     }
 
     /// The physical pieces of `[offset, offset + byte_len)` of a backing, in
-    /// object order, after checking the whole range lies in the backing and
-    /// that a writable use is allowed.
+    /// object order, after checking the whole range lies in the backing.
     pub(crate) fn object_segments(
         &self,
         backing: BackingIdentity,
@@ -373,6 +372,11 @@ impl<const RANGE_CAPACITY: usize, const ROLE_CAPACITY: usize>
         byte_len: u64,
         writable: bool,
     ) -> Result<ObjectSegments<'_, RANGE_CAPACITY, ROLE_CAPACITY>, FrameRoleError> {
+        // No backing is read-only since the immutable boot-module backing
+        // went (DW2 §17 decision 4). The parameter leaves this function and
+        // its callers once the m10-large lane, which edits those callers, is
+        // merged.
+        let _ = writable;
         let pages = |bytes: u64| {
             bytes
                 .is_multiple_of(BASE_PAGE_SIZE)
@@ -385,10 +389,6 @@ impl<const RANGE_CAPACITY: usize, const ROLE_CAPACITY: usize>
         let end = first.checked_add(count).ok_or(FrameRoleError::WrongRole)?;
         match self.head_kind_at(self.slot(backing.0)?) {
             HeadKind::ObjectBacking | HeadKind::DeviceMmio => {}
-            HeadKind::ImmutableModule if writable => {
-                return Err(FrameRoleError::ReadOnlyBacking);
-            }
-            HeadKind::ImmutableModule => {}
             HeadKind::BackingAllocated | HeadKind::IndexRoot | HeadKind::Other => {
                 return Err(FrameRoleError::WrongRole);
             }
@@ -402,6 +402,7 @@ impl<const RANGE_CAPACITY: usize, const ROLE_CAPACITY: usize>
 
     /// The run and physical address of the backing page at `offset`,
     /// walking from the head.
+    #[cfg(test)]
     pub(crate) fn resolve_object_page(
         &self,
         backing: BackingIdentity,
@@ -424,6 +425,11 @@ impl<const RANGE_CAPACITY: usize, const ROLE_CAPACITY: usize>
         offset: u64,
         writable: bool,
     ) -> Result<ObjectSegment, FrameRoleError> {
+        // No backing is read-only since the immutable boot-module backing
+        // went (DW2 §17 decision 4). The parameter leaves this function and
+        // its callers once the m10-large lane, which edits those callers, is
+        // merged.
+        let _ = writable;
         if !offset.is_multiple_of(BASE_PAGE_SIZE) {
             return Err(FrameRoleError::WrongRole);
         }
@@ -440,10 +446,6 @@ impl<const RANGE_CAPACITY: usize, const ROLE_CAPACITY: usize>
                 });
             }
             HeadKind::ObjectBacking | HeadKind::DeviceMmio => {}
-            HeadKind::ImmutableModule if writable => {
-                return Err(FrameRoleError::ReadOnlyBacking);
-            }
-            HeadKind::ImmutableModule => {}
             HeadKind::BackingAllocated | HeadKind::Other => {
                 return Err(FrameRoleError::WrongRole);
             }
@@ -500,6 +502,7 @@ impl<const RANGE_CAPACITY: usize, const ROLE_CAPACITY: usize>
 
     /// Every chain is whole: each chain run is reached from exactly one
     /// head's walk.
+    #[cfg(test)]
     pub(super) fn check_chains(&self) -> Result<(), FrameRoleError> {
         let mut linked = 0_u64;
         let mut reached = 0_u64;
@@ -516,7 +519,6 @@ impl<const RANGE_CAPACITY: usize, const ROLE_CAPACITY: usize>
                 | FrameRole::TableCandidate { .. }
                 | FrameRole::PageTable { .. }
                 | FrameRole::External(_)
-                | FrameRole::ExternalImmutableModule { .. }
                 | FrameRole::ExternalDeviceMmio
                 | FrameRole::RoleTableStorage
                 | FrameRole::IndexRoot(_)
@@ -633,15 +635,11 @@ impl<const RANGE_CAPACITY: usize, const ROLE_CAPACITY: usize>
         let link = match (state, facts.source) {
             (ChainState::Allocated, ChainSource::Allocated(link))
             | (ChainState::Backing, ChainSource::Backing(link)) => link,
-            (ChainState::Backing, ChainSource::Module | ChainSource::Device)
-                if identity == head =>
-            {
-                ChainLink {
-                    head: head.raw,
-                    object_page: 0,
-                    next: 0,
-                }
-            }
+            (ChainState::Backing, ChainSource::Device) if identity == head => ChainLink {
+                head: head.raw,
+                object_page: 0,
+                next: 0,
+            },
             _ => return Err(FrameRoleError::WrongRole),
         };
         if head.domain != self.domain || link.head != head.raw || link.object_page != object_page {

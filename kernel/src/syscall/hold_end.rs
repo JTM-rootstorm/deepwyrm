@@ -214,6 +214,7 @@ pub(crate) struct OwedWake {
 }
 
 impl OwedWake {
+    #[cfg(test)]
     pub(crate) const fn any(self) -> bool {
         self.queue || self.retirement
     }

@@ -10158,7 +10158,6 @@ impl<const RANGE_CAPACITY: usize, const ROLE_CAPACITY: usize>
             &mut self.core.tasks,
             &self.core.shared.execution,
             self.owned.owner.cpu(),
-            scheduled.process,
             scheduled.thread,
             Some(&mut wait_deadlines),
         )

@@ -728,6 +728,7 @@ impl<const RANGE_CAPACITY: usize> PhysicalFrameAllocator<RANGE_CAPACITY> {
         unsafe_code,
         reason = "the buddy's paths need the initial ranges it was seeded with, which only the constructors write"
     )]
+    #[cfg(test)]
     pub(super) fn check_buddy(&self) -> Result<(), PhysicalMemoryError> {
         self.buddy.as_ref().map_or(Ok(()), |buddy| {
             // SAFETY: `initial` and `initial_len` are written only in the
@@ -800,6 +801,7 @@ impl<const RANGE_CAPACITY: usize> PhysicalFrameAllocator<RANGE_CAPACITY> {
         })
     }
 
+    #[cfg(test)]
     pub(super) fn contains_initial(&self, range: PageRange) -> bool {
         self.initial[..self.initial_len]
             .iter()
@@ -816,6 +818,7 @@ impl<const RANGE_CAPACITY: usize> PhysicalFrameAllocator<RANGE_CAPACITY> {
         unsafe_code,
         reason = "the buddy's paths need the initial ranges it was seeded with, which only the constructors write"
     )]
+    #[cfg(test)]
     pub(super) fn overlaps_free(&self, range: PageRange) -> bool {
         if let Some(buddy) = self.buddy.as_ref() {
             // SAFETY: `initial` and `initial_len` are written only in the

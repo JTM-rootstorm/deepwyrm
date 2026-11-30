@@ -66,35 +66,6 @@ pub(crate) fn synthetic_grown_frame_role_manager<
 #[cfg(test)]
 #[allow(
     unsafe_code,
-    reason = "the synthetic model helper supplies immutable boot provenance without physical access"
-)]
-pub(crate) fn synthetic_immutable_module_backing(
-    physical_start: u64,
-    page_count: u64,
-    module_index: u32,
-) -> ObjectBackingGrant {
-    use super::super::physical::PhysicalAddressLimit;
-
-    let limit = PhysicalAddressLimit::new(1_u64 << 40).expect("test physical limit is valid");
-    let candidate = PageRange::from_page_count(BASE_PAGE_SIZE, 1, limit)
-        .expect("test allocator range is valid");
-    let allocator = PhysicalFrameAllocator::<1>::from_candidates(&[candidate], limit, [])
-        .expect("test allocator initializes");
-    let mut roles =
-        FrameRoleManager::<1, 1>::new(allocator).expect("test role manager initializes");
-    let byte_len = page_count
-        .checked_mul(BASE_PAGE_SIZE)
-        .expect("test module length is valid");
-    let range = PhysicalRange::new(physical_start, byte_len).expect("test module range is valid");
-    // SAFETY: this is a metadata-only host model with disjoint synthetic
-    // immutable-module provenance.
-    unsafe { roles.import_immutable_module(range, module_index) }
-        .expect("test immutable module role commits")
-}
-
-#[cfg(test)]
-#[allow(
-    unsafe_code,
     reason = "the synthetic model helper supplies BAR provenance without physical access"
 )]
 pub(crate) fn synthetic_device_mmio_backing(

@@ -9,10 +9,12 @@ use deepwyrm_abi::{
 
 use super::pci::{self, ConfigSpace, PciAccessError, PciAddress};
 use crate::arch::x86_64::io_port::ScalarPortIo;
-use crate::handle::{
-    AcceptedObjectTypes, HandleReservationError, HandleTable, HandleTableError, ResolvedHandle,
-};
-use crate::object::{CreationRef, FinalRelease, ObjectId, ObjectRegistry, ObjectRegistryError};
+#[cfg(test)]
+use crate::handle::HandleReservationError;
+use crate::handle::{AcceptedObjectTypes, HandleTable, HandleTableError, ResolvedHandle};
+#[cfg(test)]
+use crate::object::ObjectRegistryError;
+use crate::object::{CreationRef, FinalRelease, ObjectId, ObjectRegistry};
 use crate::sync::SpinMutex;
 use crate::task::TaskGroupKey;
 
@@ -41,6 +43,7 @@ pub(crate) enum DeviceResourceError {
     FinalizationMismatch,
 }
 
+#[cfg(test)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum DeviceResourceCreateError {
     Registry(ObjectRegistryError),
@@ -148,6 +151,7 @@ impl<const RESOURCES: usize> DeviceResourceAuthority<RESOURCES> {
         }
     }
 
+    #[cfg(test)]
     pub(crate) fn create<const OBJECTS: usize, const HANDLES: usize>(
         &self,
         registry: &mut ObjectRegistry<OBJECTS>,

@@ -5,10 +5,6 @@ pub(crate) const E3_THREAD_STACK_COUNT: usize = 32;
 pub(crate) const E3_THREAD_STACK_SIZE: u64 = 524_288;
 pub(crate) const E3_THREAD_STACK_GUARD_SIZE: u64 = E3_BASE_PAGE_SIZE;
 pub(crate) const E3_THREAD_STACK_ALIGNMENT: u64 = E3_BASE_PAGE_SIZE;
-#[allow(
-    dead_code,
-    reason = "the stride is consumed by target linker-layout validation and host geometry tests"
-)]
 pub(crate) const E3_THREAD_STACK_STRIDE: u64 = E3_THREAD_STACK_GUARD_SIZE + E3_THREAD_STACK_SIZE;
 
 pub(crate) const E4_PRIVILEGE_ENTRY_STACK_COUNT: usize = 1;

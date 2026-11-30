@@ -566,6 +566,7 @@ impl<const TIMERS: usize> TimerAuthority<TIMERS> {
         }
         if timer.signaled {
             return Ok(TimerWaitOutcome::Ready {
+                #[cfg(test)]
                 observed: DW_SIGNAL_SIGNALED,
                 pin: target.into_internal(),
             });
@@ -662,7 +663,7 @@ pub(crate) fn complete_timer_finalization<const OBJECTS: usize>(
 #[must_use = "ready Timer pins and registrations must be released by the blocking operation owner"]
 pub(crate) enum TimerWaitOutcome {
     Ready {
-        #[cfg_attr(not(test), allow(dead_code, reason = "read only by host tests"))]
+        #[cfg(test)]
         observed: DwSignals,
         pin: InternalRef,
     },
