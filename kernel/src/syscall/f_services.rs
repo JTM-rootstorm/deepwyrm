@@ -367,8 +367,6 @@ impl PreparedFServiceDispatch {
         }
         Ok(self.request)
     }
-
-    pub(crate) fn abort(self) {}
 }
 
 impl FServiceDispatch {
@@ -1062,6 +1060,7 @@ impl<OUTPUT, AtomicPin, const OBJECTS: usize, const ATOMIC_WAITERS: usize, const
     /// The pending decision must name the physically active kernel-stack
     /// carrier, and `trusted_first_run_entry` must be the architecture-owned
     /// fixed first-run entry.
+    #[cfg(test)]
     pub(crate) unsafe fn prepare_suspend<
         'owner,
         const GROUPS: usize,
@@ -1108,6 +1107,7 @@ impl<OUTPUT, AtomicPin, const OBJECTS: usize, const ATOMIC_WAITERS: usize, const
     /// The idle state must retain the physically active suspended continuation,
     /// and `trusted_first_run_entry` must be the architecture-owned fixed
     /// first-run entry.
+    #[cfg(test)]
     pub(crate) unsafe fn poll_idle_suspend<
         'owner,
         const GROUPS: usize,
@@ -1162,6 +1162,7 @@ impl<OUTPUT, AtomicPin, const OBJECTS: usize, const ATOMIC_WAITERS: usize, const
 
     /// Reports whether every durable F suspension owner is empty. The physical
     /// carrier owns and checks its ephemeral native-control handoff separately.
+    #[cfg(test)]
     pub(crate) fn is_quiescent(&self) -> bool {
         self.quiescence_residue() == 0
     }

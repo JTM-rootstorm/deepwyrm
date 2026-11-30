@@ -11,11 +11,8 @@
 
 use deepwyrm_abi::{
     DW_BASE_PAGE_SIZE, DW_CHANNEL_MAX_HANDLES, DW_CHANNEL_MAX_PAYLOAD,
-    DW_CHANNEL_RECEIVE_RESULT_V1_SIZE, DW_CLOCK_MONOTONIC_ACTIVE, DW_DEVICE_RESOURCE_INFO_V1_SIZE,
-    DW_HANDLE_TRANSFER_MOVE, DW_HANDLE_TRANSFER_V1_SIZE, DW_INTERRUPT_INFO_V1_SIZE,
-    DW_MEMORY_OBJECT_INFO_V1_SIZE, DW_OBJECT_INFO_BASIC_V1, DW_OBJECT_INFO_DEVICE_RESOURCE_V1,
-    DW_OBJECT_INFO_INTERRUPT_V1, DW_OBJECT_INFO_MEMORY_OBJECT_V1, DW_OBJECT_INFO_TASK_STATE_V1,
-    DW_OBJECT_INFO_V1_SIZE, DW_OBJECT_TYPE_ADDRESS_REGION, DW_OBJECT_TYPE_CHANNEL,
+    DW_CHANNEL_RECEIVE_RESULT_V1_SIZE, DW_CLOCK_MONOTONIC_ACTIVE, DW_HANDLE_TRANSFER_MOVE,
+    DW_HANDLE_TRANSFER_V1_SIZE, DW_OBJECT_TYPE_ADDRESS_REGION, DW_OBJECT_TYPE_CHANNEL,
     DW_OBJECT_TYPE_PROCESS, DW_OBJECT_TYPE_TASK_GROUP, DW_PROCESS_CREATE_ARGS_V1_SIZE,
     DW_PROCESS_CREATE_RESULT_V1_SIZE, DW_RECEIVED_HANDLE_INFO_V1_SIZE, DW_RIGHT_EXECUTE,
     DW_RIGHT_MODIFY, DW_RIGHT_READ, DW_RIGHT_SIGNAL, DW_RIGHT_TRANSFER, DW_RIGHT_WRITE,
@@ -28,6 +25,12 @@ use deepwyrm_abi::{
     DwHandleTransferV1, DwKernelLimitsV1, DwProcessCreateArgsV1, DwProcessCreateResultV1,
     DwReceivedHandleInfoV1, DwRights, DwSignals, DwStatus, DwTerminationReason, DwUserAddress,
     DwWaitItemV1, DwWaitResultV1,
+};
+#[cfg(test)]
+use deepwyrm_abi::{
+    DW_DEVICE_RESOURCE_INFO_V1_SIZE, DW_INTERRUPT_INFO_V1_SIZE, DW_MEMORY_OBJECT_INFO_V1_SIZE,
+    DW_OBJECT_INFO_BASIC_V1, DW_OBJECT_INFO_DEVICE_RESOURCE_V1, DW_OBJECT_INFO_INTERRUPT_V1,
+    DW_OBJECT_INFO_MEMORY_OBJECT_V1, DW_OBJECT_INFO_TASK_STATE_V1, DW_OBJECT_INFO_V1_SIZE,
 };
 
 use crate::device::InterruptWaitSource;
@@ -88,26 +91,22 @@ mod address_region;
 use address_region::address_region_object_status;
 #[cfg(test)]
 use address_region::address_transaction_status;
-// Every address-region implementation item the facade could duplicate is
-// imported by name, so a second definition here is E0255 rather than a silent
-// shadow: the crate-private entry points through the re-export below, and the
-// private release helper through this binding.
-#[allow(
-    unused_imports,
-    reason = "binds the name so a facade duplicate of the helper cannot compile"
-)]
-use address_region::queue_mapping_releases;
-#[allow(
-    unused_imports,
-    reason = "preserve the established crate-private adapter facade across the private module extraction"
+#[cfg_attr(
+    not(deepwyrm_production_product),
+    allow(
+        unused_imports,
+        reason = "the target-only live runtime consumes these; host-library and host-test builds use a subset"
+    )
 )]
 pub(crate) use address_region::{
-    AddressRegionMutationTarget, AddressSpacePublishStatus, HeldReleases,
-    PreparedAddressRegionMutation, address_region_map, address_region_map_model,
-    address_region_map_prepared_model, address_region_mutation_target, address_region_protect,
-    address_region_protect_prepared, address_region_range_snapshot, address_region_unmap,
-    address_region_unmap_prepared, decode_map_args, prepare_address_region_mutation,
-    process_handle_target,
+    HeldReleases, address_region_map_prepared_model, address_region_protect_prepared,
+    address_region_range_snapshot, address_region_unmap_prepared, decode_map_args,
+    prepare_address_region_mutation,
+};
+#[cfg(test)]
+use address_region::{
+    address_region_map, address_region_mutation_target, address_region_protect,
+    address_region_unmap, process_handle_target,
 };
 
 /// Runs one bounded HandleTable mutation while retaining the exact process
@@ -284,8 +283,10 @@ pub(crate) trait TerminalWaitCleanup<
     );
 }
 
+#[cfg(test)]
 pub(crate) struct NoTerminalWaitCleanup;
 
+#[cfg(test)]
 impl<const OBJECTS: usize, const WAITERS: usize, const EXECUTION: usize>
     TerminalWaitCleanup<OBJECTS, WAITERS, EXECUTION> for NoTerminalWaitCleanup
 {
@@ -310,12 +311,14 @@ impl<const OBJECTS: usize, const WAITERS: usize, const EXECUTION: usize>
     }
 }
 
+#[cfg(test)]
 pub(crate) struct WaitTerminalCleanup<'a, OUTPUT, DISCARD, const EXECUTION: usize> {
     operations: &'a mut WaitOperationRegistry<OUTPUT, EXECUTION>,
     deadline_authority: Option<&'a mut dyn WaitDeadlineAuthority>,
     discard: DISCARD,
 }
 
+#[cfg(test)]
 impl<'a, OUTPUT, DISCARD, const EXECUTION: usize>
     WaitTerminalCleanup<'a, OUTPUT, DISCARD, EXECUTION>
 {
@@ -332,6 +335,7 @@ impl<'a, OUTPUT, DISCARD, const EXECUTION: usize>
     }
 }
 
+#[cfg(test)]
 impl<
     OUTPUT,
     DISCARD: FnMut(OUTPUT),
@@ -475,15 +479,6 @@ fn copy_input<U: UserPageAccess, const N: usize>(
     let mut scratch = [0_u8; N];
     copy_from_user(user, range, &mut destination, &mut scratch).map_err(usercopy_status)?;
     Ok(destination)
-}
-
-pub(crate) fn abi_get_info<U: UserPageAccess>(
-    user: &mut U,
-    out_info: DwUserAddress,
-    out_size: u64,
-    out_required_size: DwUserAddress,
-) -> DwStatus {
-    abi_get_info_with_features(user, out_info, out_size, out_required_size, 0)
 }
 
 pub(crate) fn abi_get_info_with_features<U: UserPageAccess>(
@@ -645,17 +640,6 @@ where
     release_pin(user, pin);
     user.commit_owned_output(output, &encode_u32(woken));
     DW_STATUS_SUCCESS
-}
-
-#[cfg(all(target_os = "none", target_arch = "x86_64"))]
-pub(crate) fn clock_get<U: UserPageAccess>(
-    user: &mut U,
-    clock_id: DwClockId,
-    out_nanoseconds: DwUserAddress,
-) -> DwStatus {
-    clock_get_with(user, clock_id, out_nanoseconds, || {
-        crate::time::monotonic_now().map_err(|_| DW_STATUS_BAD_STATE)
-    })
 }
 
 fn handle_status(error: HandleTableError) -> DwStatus {
@@ -1017,120 +1001,7 @@ pub(crate) fn handle_duplicate<
     }
 }
 
-pub(crate) fn object_get_info_v1<
-    U: UserPageAccess,
-    const OBJECTS: usize,
-    const MEMORY_OBJECTS: usize,
-    const LEASES: usize,
-    const GROUPS: usize,
-    const PROCESSES: usize,
-    const THREADS: usize,
-    const HANDLES: usize,
->(
-    user: &mut U,
-    registry: &mut ObjectRegistry<OBJECTS>,
-    memory: &MemoryObjectAuthority<MEMORY_OBJECTS, LEASES>,
-    tasks: &TaskAuthority<GROUPS, PROCESSES, THREADS, HANDLES>,
-    current_process: ProcessKey,
-    handle: DwHandle,
-    topic: u32,
-    out_info: DwUserAddress,
-    out_size: u64,
-    out_required_size: DwUserAddress,
-) -> DwStatus {
-    object_get_info_v1_impl(
-        user,
-        registry,
-        memory,
-        tasks,
-        None,
-        None,
-        current_process,
-        handle,
-        topic,
-        out_info,
-        out_size,
-        out_required_size,
-    )
-}
-
-pub(crate) fn object_get_info_v1_with_devices<
-    U: UserPageAccess,
-    const OBJECTS: usize,
-    const MEMORY_OBJECTS: usize,
-    const LEASES: usize,
-    const GROUPS: usize,
-    const PROCESSES: usize,
-    const THREADS: usize,
-    const HANDLES: usize,
->(
-    user: &mut U,
-    registry: &mut ObjectRegistry<OBJECTS>,
-    memory: &MemoryObjectAuthority<MEMORY_OBJECTS, LEASES>,
-    tasks: &TaskAuthority<GROUPS, PROCESSES, THREADS, HANDLES>,
-    devices: &dyn crate::device::DeviceResourceInfoProvider,
-    current_process: ProcessKey,
-    handle: DwHandle,
-    topic: u32,
-    out_info: DwUserAddress,
-    out_size: u64,
-    out_required_size: DwUserAddress,
-) -> DwStatus {
-    object_get_info_v1_impl(
-        user,
-        registry,
-        memory,
-        tasks,
-        Some(devices),
-        None,
-        current_process,
-        handle,
-        topic,
-        out_info,
-        out_size,
-        out_required_size,
-    )
-}
-
-pub(crate) fn object_get_info_v1_with_device_objects<
-    U: UserPageAccess,
-    const OBJECTS: usize,
-    const MEMORY_OBJECTS: usize,
-    const LEASES: usize,
-    const GROUPS: usize,
-    const PROCESSES: usize,
-    const THREADS: usize,
-    const HANDLES: usize,
->(
-    user: &mut U,
-    registry: &mut ObjectRegistry<OBJECTS>,
-    memory: &MemoryObjectAuthority<MEMORY_OBJECTS, LEASES>,
-    tasks: &TaskAuthority<GROUPS, PROCESSES, THREADS, HANDLES>,
-    devices: &dyn crate::device::DeviceResourceInfoProvider,
-    interrupts: &dyn crate::device::InterruptInfoProvider,
-    current_process: ProcessKey,
-    handle: DwHandle,
-    topic: u32,
-    out_info: DwUserAddress,
-    out_size: u64,
-    out_required_size: DwUserAddress,
-) -> DwStatus {
-    object_get_info_v1_impl(
-        user,
-        registry,
-        memory,
-        tasks,
-        Some(devices),
-        Some(interrupts),
-        current_process,
-        handle,
-        topic,
-        out_info,
-        out_size,
-        out_required_size,
-    )
-}
-
+#[cfg(test)]
 fn object_get_info_v1_impl<
     U: UserPageAccess,
     const OBJECTS: usize,
@@ -1336,6 +1207,7 @@ fn object_info_query<
     result.map(encode_object_info)
 }
 
+#[cfg(test)]
 pub(crate) const fn object_info_required_size(topic: u32) -> Option<u64> {
     match topic {
         DW_OBJECT_INFO_BASIC_V1 => Some(DW_OBJECT_INFO_V1_SIZE as u64),
@@ -1491,6 +1363,7 @@ fn collect_retired_pins<
     }
 }
 
+#[cfg(test)]
 pub(crate) fn complete_deferred_current_reclaim<
     const OBJECTS: usize,
     const WAITERS: usize,
@@ -1524,6 +1397,7 @@ pub(crate) fn complete_deferred_current_reclaim_on<
 
 #[derive(Clone, Copy)]
 enum DeferredCurrentRetirement {
+    #[cfg(test)]
     Model(ThreadKey),
     Handoff {
         cpu: crate::cpu::CpuIndex,
@@ -1534,7 +1408,9 @@ enum DeferredCurrentRetirement {
 impl DeferredCurrentRetirement {
     fn thread(self) -> ThreadKey {
         match self {
-            Self::Model(thread) | Self::Handoff { thread, .. } => thread,
+            #[cfg(test)]
+            Self::Model(thread) => thread,
+            Self::Handoff { thread, .. } => thread,
         }
     }
 }
@@ -1620,6 +1496,7 @@ fn collect_process_effects<
         terminal_waits.cleanup_terminal_wait(registry, tasks, waits, execution, thread, cleanup);
     }
     let (pins, deferred) = match deferred_thread {
+        #[cfg(test)]
         Some(DeferredCurrentRetirement::Model(current)) => {
             let (pins, deferred) = execution.retire_quiesced_exit_pins_defer_current(
                 pins,
@@ -1757,10 +1634,12 @@ impl<const THREADS: usize> PreparedProcessTermination<THREADS> {
 }
 
 impl<const THREADS: usize> PreparedThreadTermination<THREADS> {
+    #[cfg(test)]
     pub(crate) const fn target(&self) -> ThreadKey {
         self.target
     }
 
+    #[cfg(test)]
     pub(crate) const fn target_process(&self) -> ProcessKey {
         self.target_process
     }
@@ -4377,53 +4256,6 @@ pub(crate) fn process_create<
     )
 }
 
-#[allow(
-    clippy::too_many_arguments,
-    reason = "the live F10 adapter keeps usercopy, portable construction, and exact architecture-root reservation in one failure-atomic transaction"
-)]
-pub(crate) fn process_create_with_root<
-    U: UserPageAccess + OwnedUserOutputAccess + ProcessRootReservation,
-    const OBJECTS: usize,
-    const GROUPS: usize,
-    const PROCESSES: usize,
-    const THREADS: usize,
-    const HANDLES: usize,
-    const REGION_OBJECTS: usize,
-    const REGION_SLOTS: usize,
-    const SPACES: usize,
-    const REGIONS: usize,
->(
-    user: &mut U,
-    registry: &mut ObjectRegistry<OBJECTS>,
-    tasks: &mut TaskAuthority<GROUPS, PROCESSES, THREADS, HANDLES>,
-    regions: &mut AddressRegionObjectAuthority<REGION_OBJECTS, REGION_SLOTS>,
-    spaces: &mut AddressSpaceAuthority<SPACES, REGIONS>,
-    current_process: ProcessKey,
-    args_address: DwUserAddress,
-    args_size: u64,
-    out_result: DwUserAddress,
-    result_size: u64,
-    cleanup: &mut CleanupQueue<OBJECTS>,
-) -> DwStatus {
-    process_create_transaction(
-        user,
-        registry,
-        tasks,
-        regions,
-        spaces,
-        current_process,
-        args_address,
-        args_size,
-        out_result,
-        result_size,
-        cleanup,
-        |access, process, address_space| access.reserve_child_root(process, address_space),
-        |access, process, address_space| access.rollback_empty_child_root(process, address_space),
-        |_| Ok(()),
-        |_| {},
-    )
-}
-
 pub(crate) fn channel_create<
     U: UserPageBatchAccess,
     const OBJECTS: usize,
@@ -4500,6 +4332,7 @@ pub(crate) fn channel_create<
     DW_STATUS_SUCCESS
 }
 
+#[cfg(test)]
 pub(crate) fn channel_send<
     U: UserPageAccess,
     const OBJECTS: usize,
@@ -5618,6 +5451,10 @@ impl NativeWaitControl {
     /// The pending decision's previous Thread must own the kernel stack that is
     /// physically executing this call. `trusted_first_run_entry` must be the
     /// architecture-owned fixed first-run entry.
+    #[allow(
+        dead_code,
+        reason = "the f13 compile-fail fixtures (f13_safe_suspend_facade_requires_unsafe.rs, f13_execution_owner_move_with_switch_plan.rs, f13_execution_owner_replace_with_switch_plan.rs) call this facade; production uses prepare_suspend_on"
+    )]
     pub(crate) unsafe fn prepare_suspend<
         'owner,
         const GROUPS: usize,
@@ -5689,6 +5526,7 @@ impl NativeWaitControl {
     /// The idle state's previous Thread must still own the physically active
     /// suspended continuation. `trusted_first_run_entry` must be the
     /// architecture-owned fixed first-run entry.
+    #[cfg(test)]
     pub(crate) unsafe fn poll_idle<
         'owner,
         const GROUPS: usize,
@@ -5886,6 +5724,7 @@ pub(crate) unsafe fn prepare_wait_suspend_plan_on<
 /// The suspended Thread named by `state` must still own the physically active
 /// idle continuation, even if it became logically runnable. The entry argument
 /// must be the fixed architecture-owned first-run entry.
+#[cfg(test)]
 pub(crate) unsafe fn poll_wait_idle_suspend<
     'owner,
     const GROUPS: usize,
@@ -6102,6 +5941,7 @@ fn begin_wait_set<
     }
 }
 
+#[cfg(test)]
 fn wait_one_begin_with_interrupts<
     OUTPUT,
     const OBJECTS: usize,
@@ -6173,6 +6013,7 @@ fn wait_one_begin_with_interrupts<
     }
 }
 
+#[cfg(test)]
 pub(crate) fn wait_one_begin<
     OUTPUT,
     const OBJECTS: usize,
@@ -6333,6 +6174,7 @@ fn wait_many_requests_begin<
     }
 }
 
+#[cfg(test)]
 fn wait_many_begin_with_interrupts<
     U: UserPageAccess,
     OUTPUT,
@@ -6398,6 +6240,7 @@ fn wait_many_begin_with_interrupts<
     )
 }
 
+#[cfg(test)]
 pub(crate) fn wait_many_begin<
     U: UserPageAccess,
     OUTPUT,
@@ -6626,6 +6469,7 @@ pub(crate) fn wait_prepared_begin<
     )
 }
 
+#[cfg(test)]
 pub(crate) fn wait_one_syscall<
     U: OwnedUserOutputAccess,
     const OBJECTS: usize,
@@ -6737,6 +6581,7 @@ pub(crate) fn wait_one_syscall_on<
     )
 }
 
+#[cfg(test)]
 pub(crate) fn wait_many_syscall<
     U: OwnedUserOutputAccess,
     const OBJECTS: usize,
@@ -7605,6 +7450,7 @@ fn control_after_process_state<
     }
 }
 
+#[cfg(test)]
 pub(crate) fn task_group_terminate<
     C: TerminalWaitCleanup<OBJECTS, WAITERS, EXECUTION>,
     const OBJECTS: usize,
@@ -7726,6 +7572,7 @@ pub(crate) fn prepare_task_group_terminate<
     })
 }
 
+#[cfg(test)]
 pub(crate) fn complete_prepared_task_group_termination<
     C: TerminalWaitCleanup<OBJECTS, WAITERS, EXECUTION>,
     const OBJECTS: usize,
@@ -7941,6 +7788,7 @@ pub(crate) fn prepare_process_exit<
     })
 }
 
+#[cfg(test)]
 pub(crate) fn process_unhandled_exception<
     C: TerminalWaitCleanup<OBJECTS, WAITERS, EXECUTION>,
     const OBJECTS: usize,
@@ -7993,6 +7841,7 @@ pub(crate) fn process_unhandled_exception<
     )
 }
 
+#[cfg(test)]
 pub(crate) fn process_unhandled_exception_on<
     C: TerminalWaitCleanup<OBJECTS, WAITERS, EXECUTION>,
     const OBJECTS: usize,
@@ -8113,6 +7962,7 @@ pub(crate) fn prepare_process_unhandled_exception<
     })
 }
 
+#[cfg(test)]
 pub(crate) fn process_terminate<
     C: TerminalWaitCleanup<OBJECTS, WAITERS, EXECUTION>,
     const OBJECTS: usize,
@@ -8244,6 +8094,7 @@ pub(crate) fn prepare_process_terminate<
     })
 }
 
+#[cfg(test)]
 pub(crate) fn complete_prepared_process_termination<
     C: TerminalWaitCleanup<OBJECTS, WAITERS, EXECUTION>,
     const OBJECTS: usize,
@@ -8282,6 +8133,7 @@ pub(crate) fn complete_prepared_process_termination<
     )
 }
 
+#[cfg(test)]
 pub(crate) fn complete_prepared_process_termination_after_remote_stops<
     C: TerminalWaitCleanup<OBJECTS, WAITERS, EXECUTION>,
     const OBJECTS: usize,
@@ -8426,6 +8278,7 @@ fn complete_prepared_process_termination_with_remote_threads<
 
 /// BSP model of [`thread_exit_on`], kept for the host fixtures that drive
 /// one CPU: it also completes the physical switch the reaper would.
+#[cfg(test)]
 pub(crate) fn thread_exit<
     const OBJECTS: usize,
     const GROUPS: usize,
@@ -8881,81 +8734,6 @@ fn user_return_status(error: crate::arch::x86_64::syscall::UserReturnError) -> D
     }
 }
 
-pub(crate) fn thread_start<
-    U: UserPageAccess,
-    M: crate::arch::x86_64::syscall::ProcessUserReturnMappingValidation,
-    const OBJECTS: usize,
-    const GROUPS: usize,
-    const PROCESSES: usize,
-    const THREADS: usize,
-    const HANDLES: usize,
-    const EXECUTION: usize,
->(
-    user: &mut U,
-    mappings: &mut M,
-    registry: &mut ObjectRegistry<OBJECTS>,
-    tasks: &mut TaskAuthority<GROUPS, PROCESSES, THREADS, HANDLES>,
-    execution: &ExecutionDomain<EXECUTION>,
-    current_process: ProcessKey,
-    args_address: DwUserAddress,
-    args_size: u64,
-    cleanup: &mut CleanupQueue<OBJECTS>,
-) -> DwStatus {
-    if args_size != THREAD_START_BYTES as u64 {
-        return DW_STATUS_INVALID_ARGUMENT;
-    }
-    let bytes = match copy_input::<U, THREAD_START_BYTES>(user, args_address, 8) {
-        Ok(bytes) => bytes,
-        Err(status) => return status,
-    };
-    let args = decode_thread_start(&bytes);
-    if let Err(status) = validate_thread_start(&args) {
-        return status;
-    }
-    let pin = match resolve_current_handle(
-        tasks,
-        registry,
-        current_process,
-        args.thread,
-        deepwyrm_abi::DW_OBJECT_TYPE_THREAD,
-        DW_RIGHT_EXECUTE,
-    ) {
-        Ok(pin) => pin,
-        Err(status) => return status,
-    };
-    let thread = ThreadKey::from_object_id(pin.id());
-    let target_process = match tasks.thread_process(thread) {
-        Ok(process) => process,
-        Err(error) => {
-            release_lookup_pin(registry, pin, cleanup);
-            return task_status(error);
-        }
-    };
-    if mappings.process_key() != target_process {
-        release_lookup_pin(registry, pin, cleanup);
-        return DW_STATUS_BAD_STATE;
-    }
-    let start = ThreadStartState::from_validated_user_state(
-        args.entry.0,
-        args.stack_pointer.0,
-        args.startup_argument0,
-        args.startup_argument1,
-    );
-    let context = crate::task::SavedThreadContext::initial(start);
-    if let Err(error) =
-        crate::arch::x86_64::syscall::ValidatedUserReturn::initial(context, mappings)
-    {
-        release_lookup_pin(registry, pin, cleanup);
-        return user_return_status(error);
-    }
-    let result = execution.start_thread(tasks, thread, start);
-    release_lookup_pin(registry, pin, cleanup);
-    match result {
-        Ok(()) => DW_STATUS_SUCCESS,
-        Err(error) => start_thread_status(error),
-    }
-}
-
 pub(crate) trait ThreadStartMappingAccess:
     UserPageAccess + crate::arch::x86_64::syscall::ProcessUserReturnMappingValidation
 {
@@ -9086,6 +8864,7 @@ pub(crate) fn thread_start_prepared<
 /// Decodes the ThreadStart record against the active caller first, then
 /// retargets this same serialized scratch session to the child Process solely
 /// for RIP/RSP mapping validation. No caller usercopy occurs after retargeting.
+#[cfg(test)]
 pub(crate) fn thread_start_with_access<
     U: ThreadStartMappingAccess,
     const OBJECTS: usize,

@@ -74,9 +74,12 @@ pub(crate) mod service;
     )
 )]
 pub(crate) mod sync;
-#[allow(
-    dead_code,
-    reason = "about 80 adapters and wait/termination entry points are reached only from host tests through re-exports; unpicked"
+#[cfg_attr(
+    not(deepwyrm_production_product),
+    allow(
+        dead_code,
+        reason = "only the production product links the whole kernel; host-library and host-test builds each use a subset"
+    )
 )]
 pub(crate) mod syscall;
 #[allow(

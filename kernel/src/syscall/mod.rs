@@ -74,25 +74,27 @@ pub(crate) use parked_calls::{PARKED_CALL_THREADS, ParkedCalls};
 #[cfg(all(deepwyrm_integrated, target_os = "none", target_arch = "x86_64"))]
 pub(crate) use pool_refusal::{PoolRefusal, classify_memory_refusal, classify_quota_refusal};
 
-#[allow(
-    unused_imports,
-    reason = "the shared F12 service composition is consumed by the target runtime lane"
+#[cfg_attr(
+    not(deepwyrm_production_product),
+    allow(
+        unused_imports,
+        reason = "the shared F12 service composition is consumed by the target runtime lane"
+    )
 )]
 pub(crate) use f_services::{
-    AtomicWaitHold, DeferredWaitSettlement, FAtomicUserAccess, FServiceDispatch,
-    FServiceOperationOwner, FServiceOwnerError, FServiceResume, FServiceResumeError, FServiceRoute,
-    FServiceState, FServiceTerminalCleanup, UnreachableUserAccess,
+    AtomicWaitHold, DeferredWaitSettlement, FAtomicUserAccess, FServiceOwnerError, FServiceRoute,
+    FServiceState, UnreachableUserAccess,
 };
 
-#[allow(
-    unused_imports,
-    reason = "F7 native wait runtime ownership: not every name is used in every build"
+#[cfg_attr(
+    not(deepwyrm_production_product),
+    allow(
+        unused_imports,
+        reason = "F7 native wait runtime ownership: not every name is used in every build"
+    )
 )]
 pub(crate) use adapters::{
-    CleanupQueue, HeldReleases, NativeWaitControl, StagedStopCleanup, TerminalWaitCleanup,
-    WaitControlHandoff, WaitSuspendError, WaitSuspendState, WaitSyscallAction, WaitTerminalCleanup,
-    resume_wait_thread_syscall, timer_cancel, timer_create, timer_set, wait_many_syscall,
-    wait_one_syscall,
+    CleanupQueue, HeldReleases, NativeWaitControl, StagedStopCleanup, timer_create,
 };
 
 #[cfg(deepwyrm_integrated)]
@@ -132,15 +134,9 @@ pub(crate) use adapters::{
     thread_start_prepared, wait_many_input, wait_one_input,
 };
 #[cfg(all(deepwyrm_integrated, target_os = "none", target_arch = "x86_64"))]
-#[allow(
-    unused_imports,
-    reason = "MemoryObjectBackingAccess, process_create_with_root, process_terminate and thread_start_with_access have no caller in the kernel-target build; the primordial runtime uses the rest"
-)]
 pub(crate) use adapters::{
-    DeferredMemoryObjectAccess, MemoryObjectBackingAccess, ProcessRootReservation,
-    ThreadStartMappingAccess, memory_object_create_owned, memory_object_quota_allows,
-    process_create_with_root, process_terminate, thread_create, thread_start_with_access,
-    thread_terminate,
+    DeferredMemoryObjectAccess, ProcessRootReservation, ThreadStartMappingAccess,
+    memory_object_create_owned, memory_object_quota_allows, thread_create, thread_terminate,
 };
 
 use deepwyrm_abi::{
@@ -157,6 +153,7 @@ impl RawSyscallArguments {
         Self(arguments)
     }
 
+    #[cfg(test)]
     pub(crate) const fn get(self, index: usize) -> Option<u64> {
         if index < self.0.len() {
             Some(self.0[index])
