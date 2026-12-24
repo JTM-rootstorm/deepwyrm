@@ -3,14 +3,14 @@
 **Status:** Canonical source-of-truth index  
 **Repository:** `JTM-rootstorm/deepwyrm`
 
-This file defines the minimum architecture reading set for Deepwyrm implementation work. Codex coordinators and human contributors should read the applicable documents before changing kernel or kernel/userspace contracts.
+This file defines the minimum architecture reading set for Deepwyrm implementation work. Coordinators and human contributors should read the applicable documents before changing kernel or kernel/userspace contracts.
 
 Four kinds of document live here, and this index keeps them apart:
 
 - **As built:** what the code does now. Start here.
 - **Governing:** invariants, contracts and designs that bind changes to what they cover.
-- **Active plans:** work in progress, here and in the OS-Project root.
-- **Archive:** records of closed phases and superseded designs. History, not authority (root `CLAUDE.md` §5).
+- **Plans and proposals:** ongoing and proposed work, here and in the OS-Project root.
+- **Archive:** records of closed phases and superseded designs. History, not authority (root `AGENTS.md` §5).
 
 ## As built
 
@@ -26,7 +26,7 @@ Four kinds of document live here, and this index keeps them apart:
 6. [`Plans/DW0_IMPLEMENTATION_PLAN_TOOLCHAIN_ADDENDUM.md`](DW0_IMPLEMENTATION_PLAN_TOOLCHAIN_ADDENDUM.md) - LLVM/Clang/LLD/compiler-rt policy and host GDB/QEMU debugging.
 7. [`Plans/DW0_IMPLEMENTATION_PLAN_NATIVE_CONTROL_SURFACES_ADDENDUM.md`](DW0_IMPLEMENTATION_PLAN_NATIVE_CONTROL_SURFACES_ADDENDUM.md) - typed native control/introspection direction and Linux-compatibility boundaries.
 8. Wyrmroot's corresponding `Plans/WYRMROOT_PLATFORM_CONVENTIONS.md`, WYR0 plan, and addenda for any shared boot/bootstrap/userspace work. For post-WYR0 block/storage/VFS/root work, also read Wyrmroot `Plans/WYRMROOT_STORAGE_FILESYSTEM_DIRECTION.md` (FAT32 ESP role, ext4 initial root, later native-filesystem direction).
-9. When work touches compatibility personalities, personality hosting, or uses Linux/Windows/DOS/POSIX requirements to justify a native kernel change, the OS-Project coordination doctrine `../personality-plan/CROSS_PERSONALITY_KERNEL_MECHANISM_DOCTRINE.md` and the affected family plan are mandatory reading.
+9. When work touches compatibility personalities, personality hosting, or uses Linux/Windows/DOS/POSIX requirements to justify a native kernel change, the OS-Project coordination [cross-personality doctrine](../../plans/personalities/CROSS_PERSONALITY_KERNEL_MECHANISM_DOCTRINE.md) and the affected family plan are mandatory reading.
 
 ## Authority rules
 
@@ -35,7 +35,7 @@ Four kinds of document live here, and this index keeps them apart:
 - `DEEPWYRM_PRE_PHASE0_INVARIANTS.md` applies to later milestones unless explicitly revised.
 - A milestone may strengthen invariants but may not silently weaken them.
 - ABI 0 remains intentionally revisable; changes must be coordinated through the canonical ABI schema and affected Wyrmroot contracts rather than locally patched around.
-- Any new payload-bearing error variant, status boundary, or evidence field is subject to the workspace [`../../DIAGNOSTIC_CAUSE_CARRIAGE_CONTRACT.md`](../../DIAGNOSTIC_CAUSE_CARRIAGE_CONTRACT.md): a caller-facing status may collapse causes whose recovery action is identical, a collapse owes the instance to the reader's channel in the same change, and a `match` converting an error type into a status must be exhaustive over it. `DwStatus` is not to be widened to carry causes.
+- Any new payload-bearing error variant, status boundary, or evidence field is subject to the workspace [`../../docs/contracts/DIAGNOSTIC_CAUSE_CARRIAGE_CONTRACT.md`](../../docs/contracts/DIAGNOSTIC_CAUSE_CARRIAGE_CONTRACT.md): a caller-facing status may collapse causes whose recovery action is identical, a collapse owes the instance to the reader's channel in the same change, and a `match` converting an error type into a status must be exhaustive over it. `DwStatus` is not to be widened to carry causes.
 - For **compatibility-motivated admission**, the cross-personality doctrine is a hard overlay on this index: the current ABI/schema defines existing native semantics, but no older Deepwyrm plan/spec may be read as permission to add or widen a primitive merely because multiple foreign APIs can share it, it can be named generically, or another flag would make translation easier. New/widened primitives must be personality-blind and must independently prove a privileged/kernel-lifetime/atomicity/security need that cannot be cleanly composed above the kernel.
 
 ## Phase-0 freeze policy
@@ -69,10 +69,10 @@ The purpose of ABI 0 is to learn from real code, tests, and hardware rather than
 - [`DW1_E0_Q35_EXTERNAL_INTERRUPT_CONTRACT.md`](DW1_E0_Q35_EXTERNAL_INTERRUPT_CONTRACT.md) defines the private q35 COM2 IRQ3 edge/high MADT/IOAPIC route, vector `0x30` BSP delivery, kernel EOI versus userspace ack, edge-unmasked platform seam, fixed-vector retirement quarantine, returning-entry/scheduler rule, and selector-31 evidence identities. Read it before changing external-vector IDT surface, IOAPIC/xAPIC delivery, physical Interrupt binding, or DW1-E evidence.
 - [`DW2_PCI_DEVICE_DMA_CONTRACT.md`](DW2_PCI_DEVICE_DMA_CONTRACT.md) defines storage K1–K4: boot device table V2 with a PCI-function kind, kernel-checked PCI identity and BAR admission, config read, filtered command writes, uncached BAR mapping, and per-function VT-d domains with kernel-chosen IOVAs and ordered teardown. Read it before changing device resources, PCI access, device MMIO or DMA.
 
-## Active plans
+## Plans and proposals
 
 - [`DW2_LARGE_MEMORY_PLAN.md`](DW2_LARGE_MEMORY_PLAN.md) is the active plan (decided 2026-11-12; its own status line says which stages are done) for running on machines with 64 GiB or more: the limits a large job hits today (job budget, map ceiling, contiguous backing, the 128-range free list, the 4096-slot role table, the single physical window, eager mapping) and stages M1–M5. Read it before changing the frame allocator, MemoryObject backing, physical access or the map path.
-- In the OS-Project root: [`OS_STACK_ARCHITECTURE_PLAN.md`](../../OS_STACK_ARCHITECTURE_PLAN.md) (the stack-wide plan: capacity, IPC, locking, interrupts, ABI lifetime, mitigations, the i386 seam), [`HARDWARE_BRINGUP_PLAN.md`](../../HARDWARE_BRINGUP_PLAN.md) (draft), [`I386_EXECUTION_MODE_CONTRACT.md`](../../I386_EXECUTION_MODE_CONTRACT.md) (draft, E1) and [`CARRIED_OPEN_ITEMS.md`](../../CARRIED_OPEN_ITEMS.md) (the owned ledger of open items).
+- In the OS-Project workspace: [`OS_STACK_ARCHITECTURE_PLAN.md`](../../plans/stack/OS_STACK_ARCHITECTURE_PLAN.md) (the draft stack-wide plan: capacity, IPC, locking, interrupts, ABI lifetime, mitigations, the i386 seam), [`HARDWARE_BRINGUP_PLAN.md`](../../plans/hardware/HARDWARE_BRINGUP_PLAN.md) (draft), [`I386_EXECUTION_MODE_CONTRACT.md`](../../docs/contracts/I386_EXECUTION_MODE_CONTRACT.md) (draft, E1) and [`CARRIED_OPEN_ITEMS.md`](../../plans/CARRIED_OPEN_ITEMS.md) (the owned ledger of open items).
 
 ## Archive
 

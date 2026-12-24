@@ -35,18 +35,18 @@ numbers will drift.
 
 - `AGENTS.md`; root `CLAUDE.md`.
 - Root `DW1_WYR1_STRUCTURAL_REFACTOR_PLAN.md` (all of it).
-- Root `DW1_WYR1_S1_SAFETY_NET_RECORD.md`, especially §4 and §6.
+- Root [`DW1_WYR1_S1_SAFETY_NET_RECORD.md`](../../records/dw1-wyr1/structural/DW1_WYR1_S1_SAFETY_NET_RECORD.md), especially §4 and §6.
 - Root `DW1_WYR1_S0_SOURCE_TEXT_TRIAGE.tsv`, deepwyrm rows (155 rows).
 - `Plans/DW0_I1_STATIONARY_RUNTIME_FOUNDATION.md`.
 - Root `DW1_WYR1_RUNTIME_RESET_IMPLEMENTATION_PLAN.md` §0-4, §9, §12-15.
-- Root `DW1_WYR1_RESET_R0C_INVENTORY.md`, `DW1_WYR1_RESET_R1_VALIDATION.md` §9,
-  `DW1_WYR1_RESET_R5E_STACK_ORACLE.md` §3-4.
+- Root [`DW1_WYR1_RESET_R0C_INVENTORY.md`](../../records/dw1-wyr1/reset/DW1_WYR1_RESET_R0C_INVENTORY.md), [`DW1_WYR1_RESET_R1_VALIDATION.md`](../../records/dw1-wyr1/reset/DW1_WYR1_RESET_R1_VALIDATION.md) §9,
+  [`DW1_WYR1_RESET_R5E_STACK_ORACLE.md`](../../records/dw1-wyr1/reset/DW1_WYR1_RESET_R5E_STACK_ORACLE.md) §3-4.
 - `Plans/DW0_H0_SMP_CONCURRENCY_CONTRACT.md` §5, §6, §10, §12.
 - `Plans/DW1_C0_SMP_PREEMPTION_DESIGN.md` §3.2 and §6;
   `Plans/DW1_A0_PREEMPTIVE_SCHEDULER_CONTRACT.md` near lines 126 and 452.
 - `Plans/ARCHITECTURE_INDEX.md`.
-- Root `BOOTSTRAP_AND_RECOVERY_ARCHITECTURE.md` §1-2;
-  `personality-plan/CROSS_PERSONALITY_KERNEL_MECHANISM_DOCTRINE.md` (skimmed).
+- Root [`BOOTSTRAP_AND_RECOVERY_ARCHITECTURE.md`](../../docs/architecture/BOOTSTRAP_AND_RECOVERY_ARCHITECTURE.md) §1-2;
+  [`CROSS_PERSONALITY_KERNEL_MECHANISM_DOCTRINE.md`](../../plans/personalities/CROSS_PERSONALITY_KERNEL_MECHANISM_DOCTRINE.md) (skimmed).
   Neither doctrine binds S2K beyond "no new kernel primitive". BOOTSTRAP §2 is
   relevant to primordial supervision (§4.2, line 6).
 - Code: `kernel/src/arch/x86_64/mm/activation/primordial.rs` (12,112 lines),
@@ -558,7 +558,7 @@ for all items in S2K -- no temporary bandaids." Applied to §8:
      Implementation follows it. Each semantic commit carries its own SMP VM
      evidence, per §5.3.
 7. **The S2K SAFETY pass's findings get proper fixes, not comments.** They are
-   recorded in root `DW1_WYR1_S2_SEAMS_RECORD.md` §1 S2K and in the
+   recorded in root [`DW1_WYR1_S2_SEAMS_RECORD.md`](../../records/dw1-wyr1/structural/DW1_WYR1_S2_SEAMS_RECORD.md) §1 S2K and in the
    `UNVERIFIED (S2K)` comments. Each fix is its own named semantic commit.
    - **F1:** the facades' admission state is set before carrier pointers are
      published, or the facades are held behind raw pointers from creation, so

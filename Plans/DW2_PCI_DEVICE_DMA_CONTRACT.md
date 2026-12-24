@@ -1,7 +1,7 @@
 # Deepwyrm PCI function, device-MMIO and IOMMU DMA contract (storage K1–K4)
 
 **Status:** implemented, 2026-11-11; the live DMA round trip waits for W3's driver (§7). K0 (VT-d default deny) is reached at `49a35e3`/`d508a5c`, K1 at `8964ed8`, K2 at `c7374c4`, K3 at `a597e1b` (its finalizer fix at `b6366f2`), K4 in the commit that records this status. The new syscalls carry implementation phase `DW2-S`.
-**Plan:** OS-Project root `STORAGE_PLAN.md` §2–§3 (Mike's decision: IOMMU first).
+**Plan:** OS-Project root [`STORAGE_PLAN.md`](../../records/storage/STORAGE_PLAN.md) §2–§3 (Mike's decision: IOMMU first).
 **Extends:** `DW1_D0_DEVICE_RESOURCE_INTERRUPT_CONTRACT.md`. Everything there stays true for kind 1.
 
 K1–K4 land as one ABI revision. Wyrmroot re-pins once (root `CLAUDE.md` §7).

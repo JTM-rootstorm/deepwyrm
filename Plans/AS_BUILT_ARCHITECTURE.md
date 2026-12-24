@@ -1,6 +1,6 @@
 # Deepwyrm as built
 
-Status: **as-built description**, written 2026-11-13 at Deepwyrm `a34928e` (root `OS_STACK_ARCHITECTURE_PLAN.md` G1). It says what the code does, not what any plan intends. Where it and a contract in [`ARCHITECTURE_INDEX.md`](ARCHITECTURE_INDEX.md) disagree, the contract states the intent and this document states the fact; report the disagreement rather than resolving it here. Update this document in the change that alters what it describes. Paths are relative to the repository root, `K/` meaning `kernel/`.
+Status: **as-built description**, written 2026-11-13 at Deepwyrm `a34928e` (root [`OS_STACK_ARCHITECTURE_PLAN.md`](../../plans/stack/OS_STACK_ARCHITECTURE_PLAN.md) G1). It says what the code does, not what any plan intends. Where it and a contract in [`ARCHITECTURE_INDEX.md`](ARCHITECTURE_INDEX.md) disagree, the contract states the intent and this document states the fact; report the disagreement rather than resolving it here. Update this document in the change that alters what it describes. Paths are relative to the repository root, `K/` meaning `kernel/`.
 
 ## 1. Shape
 
@@ -77,4 +77,4 @@ Deepwyrm is a single x86_64 kernel (`K/`) with a generated native ABI. It runs o
 
 ## 11. What it does not do yet
 
-Each has an owner in root `OS_STACK_ARCHITECTURE_PLAN.md` or `CARRIED_OPEN_ITEMS.md`: no kernel heap or boot-sized pools (C2–C6); no port object or per-object waiter lists (P1–P5); one runtime lock and no priorities (L2–L6); one external interrupt and no exception delivery or thread control (I1–I5); no CSPRNG, Spectre controls or ASLR (MT1–MT4); no compatibility mode beyond the reserved `DwExecutionMode` (E3–E4); no physical hardware (`HARDWARE_BRINGUP_PLAN.md`).
+Each has an owner in root [`OS_STACK_ARCHITECTURE_PLAN.md`](../../plans/stack/OS_STACK_ARCHITECTURE_PLAN.md) or [`CARRIED_OPEN_ITEMS.md`](../../plans/CARRIED_OPEN_ITEMS.md): no kernel heap or boot-sized pools (C2–C6); no port object or per-object waiter lists (P1–P5); one runtime lock and no priorities (L2–L6); one external interrupt and no exception delivery or thread control (I1–I5); no CSPRNG, Spectre controls or ASLR (MT1–MT4); no compatibility mode beyond the reserved `DwExecutionMode` (E3–E4); no physical hardware ([`HARDWARE_BRINGUP_PLAN.md`](../../plans/hardware/HARDWARE_BRINGUP_PLAN.md)).

@@ -396,8 +396,8 @@ process event.
 
 ### 6.6 Per-Thread FS base and FP/SIMD state (toolchain D1, D2, 2026-11-11)
 
-Requested by `TOOLCHAIN_POSIX_LAYER_DESIGN.md` §8 (D1, D2) and decided by Mike
-on 2026-11-10 (`TOOLCHAIN_LLVM_FORK_RULES.md` O4). This replaces E's
+Requested by [`TOOLCHAIN_POSIX_LAYER_DESIGN.md`](../../plans/toolchain/TOOLCHAIN_POSIX_LAYER_DESIGN.md) §8 (D1, D2) and decided by Mike
+on 2026-11-10 ([`TOOLCHAIN_LLVM_FORK_RULES.md`](../../docs/workflow/TOOLCHAIN_LLVM_FORK_RULES.md) O4). This replaces E's
 "FP/SIMD unavailable" (CR0.TS set) and "no user TLS" policies.
 
 - **FP/SIMD.** Every CPU runs with CR0.TS and CR0.EM clear, CR0.MP and CR0.NE
